@@ -1,0 +1,7 @@
+.git
+.idea
+.neon
+node_modules
+target
+*.log
+.env.local

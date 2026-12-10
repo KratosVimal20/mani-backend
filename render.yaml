@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: mani-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: MANI_JWT_SECRET
+        generateValue: true
+      - key: MANI_CORS_ORIGINS
+        sync: false
+      - key: MANI_REGISTRATION_OPEN
+        value: "true"
