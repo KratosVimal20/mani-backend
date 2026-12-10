@@ -1,27 +1,40 @@
--- MANI schema. Safe to run on every start.
--- Single user for now: no user column yet. Add user_id to every table when login is introduced.
+-- MANI schema for a fresh database. Safe to run on every start.
+-- Databases created by the single-user version are upgraded by Migrations.java (user_id columns, indexes).
+
+create table if not exists app_user (
+  id            text primary key,
+  email         text not null unique,
+  name          text not null default '',
+  password_hash text not null,
+  created_at    timestamptz not null default now()
+);
 
 create table if not exists wallet (
-  id            text primary key,
+  user_id       text not null default 'legacy',
+  id            text not null,
   name          text not null,
   currency      text not null,
   start_balance numeric(18,4) not null default 0,
   color         text,
   icon          text,
-  pos           int not null default 0
+  pos           int not null default 0,
+  primary key (user_id, id)
 );
 
 create table if not exists category (
-  id    text primary key,
-  name  text not null,
-  type  text not null check (type in ('income','expense')),
-  icon  text,
-  color text,
-  pos   int not null default 0
+  user_id text not null default 'legacy',
+  id      text not null,
+  name    text not null,
+  type    text not null check (type in ('income','expense')),
+  icon    text,
+  color   text,
+  pos     int not null default 0,
+  primary key (user_id, id)
 );
 
 create table if not exists tx (
-  id           text primary key,
+  user_id      text not null default 'legacy',
+  id           text not null,
   type         text not null check (type in ('income','expense','transfer')),
   wallet_id    text not null,
   category_id  text,
@@ -31,21 +44,21 @@ create table if not exists tx (
   labels       jsonb not null default '[]'::jsonb,
   to_wallet_id text,
   to_amount    numeric(18,4),
-  created_at   timestamptz not null default now()
+  created_at   timestamptz not null default now(),
+  primary key (user_id, id)
 );
-create index if not exists tx_date_idx on tx (date desc);
-create index if not exists tx_wallet_idx on tx (wallet_id);
 
 -- Budgets, recurring schedules and saving goals keep their app-defined shape as JSON.
 create table if not exists doc (
-  kind text not null check (kind in ('budget','recurring','goal')),
-  id   text not null,
-  pos  int not null default 0,
-  data jsonb not null,
-  primary key (kind, id)
+  user_id text not null default 'legacy',
+  kind    text not null check (kind in ('budget','recurring','goal')),
+  id      text not null,
+  pos     int not null default 0,
+  data    jsonb not null,
+  primary key (user_id, kind, id)
 );
 
 create table if not exists setting (
-  id   int primary key check (id = 1),
-  data jsonb not null
+  user_id text primary key default 'legacy',
+  data    jsonb not null
 );
