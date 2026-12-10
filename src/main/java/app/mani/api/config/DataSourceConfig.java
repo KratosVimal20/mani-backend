@@ -26,7 +26,7 @@ public class DataSourceConfig {
     int port = uri.getPort() > 0 ? uri.getPort() : 5432;
 
     HikariConfig c = new HikariConfig();
-    c.setJdbcUrl("jdbc:postgresql://" + uri.getHost() + ":" + port + uri.getPath() + "?sslmode=require");
+    c.setJdbcUrl("jdbc:postgresql://" + uri.getHost() + ":" + port + uri.getPath() + "?sslmode=" + env.getProperty("MANI_DB_SSLMODE", "require")); // Neon needs TLS; CI's throwaway Postgres has none
     c.setUsername(user[0]);
     c.setPassword(user.length > 1 ? user[1] : "");
     c.setMaximumPoolSize(5);

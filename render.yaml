@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /api/health
-    autoDeploy: true
+    autoDeployTrigger: checksPass
     envVars:
       - key: DATABASE_URL_UNPOOLED
         sync: false
