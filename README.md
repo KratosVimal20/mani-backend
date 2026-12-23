@@ -29,12 +29,17 @@ The tables are created on start (`src/main/resources/schema.sql`). Databases fro
 
 Passwords are 8 to 72 characters and are stored as BCrypt hashes. Login errors never say whether the email exists.
 
+**Forgot password:** `POST /api/auth/forgot` with `{ "email" }` emails a reset link (`<MANI_APP_URL>/#/reset?token=…`). It always answers `{ "ok": true }`, so it can't be used to find out which emails have accounts, and it sends at most one email a minute per account. `POST /api/auth/reset` with `{ "token", "password" }` sets the new password. A link works once and for 30 minutes, and only a hash of its token is stored.
+
+Emails are sent from a Gmail account through a small Google Apps Script (Render's free plan blocks SMTP). Follow the setup steps at the top of [`mail/gmail-relay.gs`](mail/gmail-relay.gs), then set `MANI_MAIL_SCRIPT_URL` and `MANI_MAIL_SCRIPT_SECRET`. Gmail limits a free account to about 100 recipients a day this way. Without the two settings nothing is sent and the link is written to the server log, which is enough for local work.
+
 ## Endpoints
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/health` | Checks the database connection (open) |
 | `POST /api/auth/register`, `POST /api/auth/login` | Create an account / log in (open) |
+| `POST /api/auth/forgot`, `POST /api/auth/reset` | Email a password reset link / set a new password with it (open) |
 | `GET /api/auth/me` | The logged-in user |
 | `GET /api/state`, `PUT /api/state` | The whole app data of the logged-in user (what the Angular app syncs). `PUT` replaces everything and refuses an empty wallet list |
 | `DELETE /api/state?confirm=erase` | Erase the logged-in user's data |
@@ -51,6 +56,8 @@ A transaction looks like `{ "type": "expense", "walletId": "…", "catId": "…"
 | `DATABASE_URL_UNPOOLED` / `DATABASE_URL` | Neon connection string (the unpooled one is preferred) |
 | `MANI_JWT_SECRET` | **Required.** Secret that signs login tokens (32+ characters). Set it as an environment variable when you deploy |
 | `MANI_TOKEN_DAYS` | How long a login lasts (default 30) |
+| `MANI_APP_URL` | Address of the web app, used in reset links (default `http://localhost:4200`) |
+| `MANI_MAIL_SCRIPT_URL`, `MANI_MAIL_SCRIPT_SECRET` | Gmail relay web app URL and its shared secret, for password reset emails |
 | `MANI_REGISTRATION_OPEN` | `false` closes sign-ups once everyone has an account (default `true`) |
 | `MANI_CORS_ORIGINS` | Comma separated browser origins allowed to call the API (default: `http://localhost:4200,http://localhost:4201`) |
 | `PORT` | HTTP port (default 8080) |

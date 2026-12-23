@@ -9,6 +9,14 @@ create table if not exists app_user (
   created_at    timestamptz not null default now()
 );
 
+-- Password reset links: only a hash of the token is stored, so a leaked table cannot be used to reset anyone.
+create table if not exists password_reset (
+  token_hash text primary key,
+  user_id    text not null,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists wallet (
   user_id       text not null default 'legacy',
   id            text not null,
