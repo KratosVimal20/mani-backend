@@ -20,8 +20,6 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -40,11 +38,11 @@ public class SecurityConfig {
   @Bean
   SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     http.cors(Customizer.withDefaults())
-        .csrf(c -> c.disable()) // no cookies are used, so there is nothing for CSRF to ride on
+        .csrf(c -> c.disable()) // data calls use a bearer token, never cookies, so there is nothing for CSRF to ride on
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(a -> a
             .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-            .requestMatchers("/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset").permitAll()
+            .requestMatchers("/api/health", "/api/auth/register", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset", "/api/auth/google", "/api/auth/google/done").permitAll()
             .anyRequest().authenticated())
         .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()));
     return http.build();
@@ -67,16 +65,13 @@ public class SecurityConfig {
     NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
     // A signed, unexpired token is not enough: the account must still exist, or a deleted user's open app keeps saving data.
     OAuth2TokenValidator<Jwt> accountExists = token -> {
-      Integer found = jdbc.queryForObject("select count(*) from app_user where id = ?", Integer.class, token.getSubject());
+      Integer found = jdbc.queryForObject("select count(*) from neon_auth.\"user\" where id::text = ? and banned is not true", Integer.class, token.getSubject());
       return found != null && found > 0 ? OAuth2TokenValidatorResult.success()
           : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this account no longer exists", null));
     };
     decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), accountExists));
     return decoder;
   }
-
-  @Bean
-  PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
 
   @Bean
   CorsConfigurationSource corsConfigurationSource(@Value("${mani.cors.allowed-origins}") List<String> origins) {

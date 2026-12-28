@@ -1,21 +1,7 @@
 -- MANI schema for a fresh database. Safe to run on every start.
 -- Databases created by the single-user version are upgraded by Migrations.java (user_id columns, indexes).
 
-create table if not exists app_user (
-  id            text primary key,
-  email         text not null unique,
-  name          text not null default '',
-  password_hash text not null,
-  created_at    timestamptz not null default now()
-);
-
--- Password reset links: only a hash of the token is stored, so a leaked table cannot be used to reset anyone.
-create table if not exists password_reset (
-  token_hash text primary key,
-  user_id    text not null,
-  expires_at timestamptz not null,
-  created_at timestamptz not null default now()
-);
+-- Accounts are not here: Neon Auth keeps them in the neon_auth schema, and user_id below is its user id.
 
 create table if not exists wallet (
   user_id       text not null default 'legacy',

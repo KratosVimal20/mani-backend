@@ -25,13 +25,15 @@ The tables are created on start (`src/main/resources/schema.sql`). Databases fro
 
 ## Authentication
 
-`POST /api/auth/register` and `POST /api/auth/login` return `{ "token": "…", "user": { "id", "email", "name" } }`. Send the token on every other call as `Authorization: Bearer <token>`. Tokens last `MANI_TOKEN_DAYS` days.
+Accounts are held by [Neon Auth](https://neon.com/docs/auth/overview) (managed Better Auth) in the `neon_auth` schema. `neon.ts` declares `auth: true`; `neon deploy` turns it on and writes `NEON_AUTH_BASE_URL` to `.env.local`. This API calls Neon Auth on the browser's behalf, so the web app never depends on third-party cookies.
 
-Passwords are 8 to 72 characters and are stored as BCrypt hashes. Login errors never say whether the email exists.
+`POST /api/auth/register` and `POST /api/auth/login` return `{ "token", "user": { "id", "email", "name" } }`. Send the token on every other call as `Authorization: Bearer <token>`. Tokens last `MANI_TOKEN_DAYS` days and stop working as soon as the account is deleted or banned.
 
-**Forgot password:** `POST /api/auth/forgot` with `{ "email" }` emails a reset link (`<MANI_APP_URL>/#/reset?token=…`). It always answers `{ "ok": true }`, so it can't be used to find out which emails have accounts, and it sends at most one email a minute per account. `POST /api/auth/reset` with `{ "token", "password" }` sets the new password. A link works once and for 30 minutes, and only a hash of its token is stored.
+**Google:** the browser visits `GET /api/auth/google?state=<random>`; after Google, the API redirects to `<MANI_APP_URL>/#/google?token=...&state=...`. Put your own Google client in Neon Auth, and trust the API's address too: `neon neon-auth domain add https://your-api`. `MANI_REGISTRATION_OPEN=false` does not stop new Google accounts.
 
-Emails are sent from a Gmail account through a small Google Apps Script (Render's free plan blocks SMTP). Follow the setup steps at the top of [`mail/gmail-relay.gs`](mail/gmail-relay.gs), then set `MANI_MAIL_SCRIPT_URL` and `MANI_MAIL_SCRIPT_SECRET`. Gmail limits a free account to about 100 recipients a day this way. Without the two settings nothing is sent and the link is written to the server log, which is enough for local work.
+**Forgot password:** `POST /api/auth/forgot` makes Neon Auth email a reset link that returns to `<MANI_APP_URL>/?reset=1&token=...`; `POST /api/auth/reset` with `{ "token", "password" }` sets the new password.
+
+Before going live, trust the web app's address: `neon neon-auth domain add https://your-app`. Neon's shared email sender is meant for getting started; for production set up custom SMTP in the Neon console.
 
 ## Endpoints
 
@@ -56,8 +58,8 @@ A transaction looks like `{ "type": "expense", "walletId": "…", "catId": "…"
 | `DATABASE_URL_UNPOOLED` / `DATABASE_URL` | Neon connection string (the unpooled one is preferred) |
 | `MANI_JWT_SECRET` | **Required.** Secret that signs login tokens (32+ characters). Set it as an environment variable when you deploy |
 | `MANI_TOKEN_DAYS` | How long a login lasts (default 30) |
-| `MANI_APP_URL` | Address of the web app, used in reset links (default `http://localhost:4200`) |
-| `MANI_MAIL_SCRIPT_URL`, `MANI_MAIL_SCRIPT_SECRET` | Gmail relay web app URL and its shared secret, for password reset emails |
+| `NEON_AUTH_BASE_URL` | **Required.** Address of the branch's Neon Auth service |
+| `MANI_APP_URL` | Address of the web app, used as the trusted origin and for reset links (default `http://localhost:4200`) |
 | `MANI_REGISTRATION_OPEN` | `false` closes sign-ups once everyone has an account (default `true`) |
 | `MANI_CORS_ORIGINS` | Comma separated browser origins allowed to call the API (default: `http://localhost:4200,http://localhost:4201`) |
 | `PORT` | HTTP port (default 8080) |

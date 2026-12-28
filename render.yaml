@@ -12,5 +12,9 @@ services:
         generateValue: true
       - key: MANI_CORS_ORIGINS
         sync: false
+      - key: NEON_AUTH_BASE_URL
+        sync: false
+      - key: MANI_APP_URL
+        sync: false
       - key: MANI_REGISTRATION_OPEN
         value: "true"
