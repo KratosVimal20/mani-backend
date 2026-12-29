@@ -3,10 +3,13 @@ package app.mani.api;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -36,6 +39,7 @@ public class StateRepository {
 
   public Map<String, Object> load(String uid) {
     Map<String, Object> s = new LinkedHashMap<>();
+    s.put("rev", rev(uid)); // read first: anything added while the rest loads counts as not seen yet
     List<Map<String, Object>> settings = jdbc.query("select data from setting where user_id = ?", (rs, i) -> parse(rs.getString(1)), uid);
     s.put("settings", settings.isEmpty() ? new LinkedHashMap<>() : settings.get(0));
     s.put("wallets", wallets(uid));
@@ -47,10 +51,20 @@ public class StateRepository {
     return s;
   }
 
-  /** Replaces all of this user's data with the given state, atomically. */
+  /**
+   * Replaces all of this user's data with the given state, atomically. The web app sends the "rev" it last loaded; transactions
+   * that Claude added or changed after that are kept and sent back, because an open tab would otherwise wipe them out.
+   */
   @Transactional
-  public void replace(String uid, Map<String, Object> s) {
-    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid); // this user's concurrent saves queue up instead of colliding
+  public Map<String, Object> replace(String uid, Map<String, Object> s) {
+    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    long seen = s.get("rev") instanceof Number n ? n.longValue() : 0, now = rev(uid);
+    Map<String, Long> revs = new HashMap<>();
+    jdbc.query("select id, rev from tx where user_id = ? and rev > 0", rs -> { revs.put(rs.getString(1), rs.getLong(2)); }, uid);
+    Set<Object> walletIds = list(s.get("wallets")).stream().map(w -> w.get("id")).collect(Collectors.toSet());
+    List<Map<String, Object>> kept = revs.entrySet().stream().filter(e -> e.getValue() > seen).map(e -> transaction(uid, e.getKey()))
+        .filter(t -> walletIds.contains(t.get("walletId")) && (t.get("toWalletId") == null || walletIds.contains(t.get("toWalletId")))).toList();
+    Set<Object> keptIds = kept.stream().map(t -> t.get("id")).collect(Collectors.toSet());
     for (String t : List.of("tx", "wallet", "category", "doc", "setting")) jdbc.update("delete from " + t + " where user_id = ?", uid);
 
     int pos = 0;
@@ -61,12 +75,18 @@ public class StateRepository {
     for (Map<String, Object> c : list(s.get("categories")))
       jdbc.update("insert into category (user_id, id, name, type, icon, color, pos) values (?,?,?,?,?,?,?)",
           uid, str(c.get("id")), str(c.get("name")), str(c.get("type")), str(c.get("icon")), str(c.get("color")), pos++);
-    for (Map<String, Object> t : list(s.get("txs"))) insertTx(uid, t);
+    for (Map<String, Object> t : list(s.get("txs"))) if (!keptIds.contains(t.get("id"))) insertTx(uid, t, revs.getOrDefault(str(t.get("id")), 0L));
+    for (Map<String, Object> t : kept) insertTx(uid, t, revs.get(str(t.get("id"))));
     putDocs(uid, "budget", list(s.get("budgets")));
     putDocs(uid, "recurring", list(s.get("recurring")));
     putDocs(uid, "goal", list(s.get("goals")));
     Object settings = s.get("settings");
     jdbc.update("insert into setting (user_id, data) values (?, ?::jsonb)", uid, json.writeValueAsString(settings == null ? Map.of() : settings));
+    return Map.of("status", "saved", "rev", now, "kept", kept);
+  }
+
+  private long rev(String uid) {
+    return jdbc.query("select rev from account_rev where user_id = ?", rs -> rs.next() ? rs.getLong(1) : 0L, uid);
   }
 
   @Transactional
@@ -142,10 +162,13 @@ public class StateRepository {
   /** Inserts or updates one of this user's transactions and returns it. */
   @Transactional
   public Map<String, Object> saveTx(String uid, Map<String, Object> t) {
+    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    Long rev = jdbc.queryForObject("insert into account_rev (user_id, rev) values (?, 1) on conflict (user_id) do update set rev = account_rev.rev + 1 returning rev", Long.class, uid);
     String id = str(t.get("id"));
-    if (id == null || id.isBlank()) { id = UUID.randomUUID().toString().replace("-", "").substring(0, 12); t.put("id", id); }
+    // Same shape as the web app's ids, which sort by creation time.
+    if (id == null || id.isBlank()) { id = Long.toString(System.currentTimeMillis(), 36) + "00" + UUID.randomUUID().toString().substring(0, 5); t.put("id", id); }
     jdbc.update("delete from tx where user_id = ? and id = ?", uid, id);
-    insertTx(uid, t);
+    insertTx(uid, t, rev);
     return transaction(uid, id);
   }
 
@@ -155,13 +178,13 @@ public class StateRepository {
 
   /* ---------------- helpers ---------------- */
 
-  private void insertTx(String uid, Map<String, Object> t) {
+  private void insertTx(String uid, Map<String, Object> t, long rev) {
     Object labels = t.get("labels");
-    jdbc.update("insert into tx (user_id, id, type, wallet_id, category_id, amount, date, note, labels, to_wallet_id, to_amount) values (?,?,?,?,?,?,?,?,?::jsonb,?,?)",
+    jdbc.update("insert into tx (user_id, id, type, wallet_id, category_id, amount, date, note, labels, to_wallet_id, to_amount, rev) values (?,?,?,?,?,?,?,?,?::jsonb,?,?,?)",
         uid, str(t.get("id")), str(t.get("type")), str(t.get("walletId")), blankToNull(str(t.get("catId"))), num(t.get("amount")),
         Date.valueOf(str(t.get("date"))), t.get("note") == null ? "" : str(t.get("note")),
         json.writeValueAsString(labels == null ? List.of() : labels),
-        blankToNull(str(t.get("toWalletId"))), t.get("toAmount") == null ? null : num(t.get("toAmount")));
+        blankToNull(str(t.get("toWalletId"))), t.get("toAmount") == null ? null : num(t.get("toAmount")), rev);
   }
 
   private List<Map<String, Object>> docs(String uid, String kind) {

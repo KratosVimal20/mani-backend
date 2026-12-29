@@ -35,6 +35,16 @@ Accounts are held by [Neon Auth](https://neon.com/docs/auth/overview) (managed B
 
 Before going live, trust the web app's address: `neon neon-auth domain add https://your-app`. Neon's shared email sender is meant for getting started; for production set up custom SMTP in the Neon console.
 
+## MCP server (use MANI from Claude)
+
+`/mcp` lets Claude look things up, add transactions and correct them. It cannot delete. It is part of this API, so there is nothing extra to host.
+
+In Claude, add a custom connector with the address `https://your-api/mcp`. Claude sends the person to the web app, where they log in and press Allow. Claude then holds a pass (1 hour, renewed while in use) that works only on `/mcp` and only for that person's data. The web app lists connected apps under Settings and can disconnect them.
+
+How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpController` (protocol), `McpTools` (what Claude can do). Only Claude's return address (`MANI_MCP_REDIRECTS`) and programs on the person's own computer may connect.
+
+The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions Claude changed after that are kept and returned as `kept`.
+
 ## Endpoints
 
 | Endpoint | Purpose |
@@ -62,6 +72,7 @@ A transaction looks like `{ "type": "expense", "walletId": "…", "catId": "…"
 | `MANI_APP_URL` | Address of the web app, used as the trusted origin and for reset links (default `http://localhost:4200`) |
 | `MANI_REGISTRATION_OPEN` | `false` closes sign-ups once everyone has an account (default `true`) |
 | `MANI_CORS_ORIGINS` | Comma separated browser origins allowed to call the API (default: `http://localhost:4200,http://localhost:4201`) |
+| `MANI_MCP_REDIRECTS` | Return addresses of apps that may connect to the MCP server (default: Claude's) |
 | `PORT` | HTTP port (default 8080) |
 
 ## Layout

@@ -1,0 +1,200 @@
+package app.mani.api;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The whole way from "connect" to using the tools, with two people. Writes to the database, so it only runs where that is said to be fine. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = { "mani.api-url=https://api.test", "mani.app-url=https://app.test" })
+@EnabledIfEnvironmentVariable(named = "MANI_TEST_DB", matches = "true")
+class McpTest {
+  static final String ANN = "aaaaaaaa-0000-4000-8000-000000000001", BEN = "bbbbbbbb-0000-4000-8000-000000000002";
+  static final String BACK = "https://claude.ai/api/mcp/auth_callback", VERIFIER = "v".repeat(50);
+
+  @Autowired JdbcTemplate jdbc;
+  @Autowired JwtEncoder encoder;
+  @Autowired Environment env;
+  @Autowired StateRepository repo;
+  final JsonMapper json = new JsonMapper();
+  final HttpClient http = HttpClient.newHttpClient();
+
+  @BeforeEach
+  void people() {
+    // Neon Auth owns this table; CI's plain Postgres does not have it.
+    if (jdbc.queryForObject("select to_regclass('neon_auth.user')::text", String.class) == null) {
+      jdbc.execute("create schema if not exists neon_auth");
+      jdbc.execute("create table neon_auth.\"user\" (id uuid primary key, name text not null, email text not null, \"emailVerified\" boolean not null, banned boolean)");
+    }
+    clean();
+    for (String id : List.of(ANN, BEN)) {
+      jdbc.update("insert into neon_auth.\"user\" (id, name, email, \"emailVerified\") values (?::uuid, 'T', ?, false)", id, id + "@mani.test");
+      repo.replace(id, state(id.equals(ANN) ? 100 : 777));
+    }
+  }
+
+  @AfterEach
+  void clean() {
+    for (String id : List.of(ANN, BEN)) {
+      repo.erase(id);
+      jdbc.update("delete from mcp_grant where user_id = ?", id);
+      jdbc.update("delete from account_rev where user_id = ?", id);
+      jdbc.update("delete from neon_auth.\"user\" where id::text = ?", id);
+    }
+  }
+
+  static Map<String, Object> state(int start) {
+    return new java.util.HashMap<>(Map.of("settings", Map.of("currency", "MYR", "tz", "Asia/Kuala_Lumpur"), "wallets", List.of(Map.of("id", "w1", "name", "Bank", "currency", "MYR", "start", start)),
+        "categories", List.of(Map.of("id", "c1", "name", "Groceries", "type", "expense")), "txs", List.of()));
+  }
+
+  @Test
+  void eachPersonReachesOnlyTheirOwnData() throws Exception {
+    JsonNode ann = connect(ANN), ben = connect(BEN);
+    assertEquals(100, tool(ann, "get_overview", "{}").path("total_balance").asDouble());
+    assertEquals(777, tool(ben, "get_overview", "{}").path("total_balance").asDouble());
+
+    JsonNode added = tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":12.5,\"category\":\"groceries\",\"note\":\"milk\"}");
+    assertEquals(87.5, added.path("wallet_balance").asDouble());
+    String id = added.path("added").path("id").asString();
+    assertEquals(0, tool(ben, "list_transactions", "{}").path("found").asInt());
+    assertTrue(rawTool(ben, "update_transaction", "{\"id\":\"" + id + "\",\"amount\":1}").path("isError").asBoolean());
+    assertEquals(777, tool(ben, "get_overview", "{\"user_id\":\"" + ANN + "\"}").path("total_balance").asDouble());
+    assertEquals(80, tool(ann, "update_transaction", "{\"id\":\"" + id + "\",\"amount\":20}").path("wallet_balance").asDouble());
+    assertTrue(send("POST", "/mcp", ann.path("access_token").asString(), "application/json", rpc("tools/list", "{}")).body().contains("get_goals"));
+    assertFalse(send("POST", "/mcp", ann.path("access_token").asString(), "application/json", rpc("tools/list", "{}")).body().contains("delete_"));
+  }
+
+  @Test
+  void passesOnlyWorkWhereTheyBelong() throws Exception {
+    JsonNode ann = connect(ANN);
+    String pass = ann.path("access_token").asString();
+    HttpResponse<String> none = send("POST", "/mcp", null, "application/json", rpc("tools/list", "{}"));
+    assertEquals(401, none.statusCode());
+    assertEquals("Bearer resource_metadata=\"https://api.test/.well-known/oauth-protected-resource/mcp\"", none.headers().firstValue("WWW-Authenticate").orElse(""));
+    assertEquals(401, send("POST", "/mcp", login(ANN), "application/json", rpc("tools/list", "{}")).statusCode());
+    for (String path : List.of("/api/state", "/api/oauth/apps", "/api/auth/me")) assertEquals(401, send("GET", path, pass, null, null).statusCode(), path);
+    assertEquals(401, send("GET", "/api/state", client(), null, null).statusCode());
+    assertEquals(200, send("GET", "/api/state", login(ANN), null, null).statusCode());
+
+    String gid = json.readTree(send("GET", "/api/oauth/apps", login(ANN), null, null).body()).path("apps").path(0).path("id").asString();
+    assertEquals(404, send("DELETE", "/api/oauth/apps/" + gid, login(BEN), null, null).statusCode());
+    assertEquals(200, send("DELETE", "/api/oauth/apps/" + gid, login(ANN), null, null).statusCode());
+    assertEquals(401, send("POST", "/mcp", pass, "application/json", rpc("tools/list", "{}")).statusCode());
+    assertEquals(400, refresh(ann.path("refresh_token").asString(), client()).statusCode());
+  }
+
+  @Test
+  void codesAndRefreshTokensWorkOnce() throws Exception {
+    String client = client(), code = code(ANN, client);
+    assertEquals(400, exchange(code, client, "w".repeat(50)).statusCode()); // someone who stole the code lacks the verifier
+    assertEquals(400, exchange(code, client, VERIFIER).statusCode()); // and that try used it up
+    String good = code(ANN, client);
+    JsonNode first = json.readTree(exchange(good, client, VERIFIER).body());
+    assertEquals(400, exchange(good, client, VERIFIER).statusCode());
+
+    assertEquals(400, refresh(first.path("refresh_token").asString(), client()  + "x").statusCode());
+    HttpResponse<String> second = refresh(first.path("refresh_token").asString(), client);
+    assertEquals(200, second.statusCode());
+    jdbc.update("update mcp_grant set rotated_at = now() - interval '5 minutes' where user_id = ?", ANN);
+    assertEquals(400, refresh(first.path("refresh_token").asString(), client).statusCode()); // an old one again: copied, so the connection ends
+    assertEquals(400, refresh(json.readTree(second.body()).path("refresh_token").asString(), client).statusCode());
+  }
+
+  @Test
+  void onlyKnownAppsMayConnect() throws Exception {
+    for (String bad : List.of("https://evil.test/cb", "https://claude.ai.evil.test/api/mcp/auth_callback", "https://claude.ai/other", "http://localhost@evil.test/cb", "http://192.168.0.5/cb", "javascript:alert(1)"))
+      assertEquals(400, send("POST", "/oauth/register", null, "application/json", "{\"redirect_uris\":[\"" + bad + "\"]}").statusCode(), bad);
+    HttpResponse<String> r = authorize(client(), "https://evil.test/cb");
+    assertEquals(400, r.statusCode());
+    assertTrue(r.headers().firstValue("Location").isEmpty());
+    assertEquals(400, authorize("made-up", BACK).statusCode());
+  }
+
+  @Test
+  void anOpenTabDoesNotWipeWhatClaudeAdded() throws Exception {
+    Map<String, Object> tab = repo.load(ANN); // the web app loads
+    JsonNode ann = connect(ANN);
+    String id = tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":5,\"category\":\"Groceries\"}").path("added").path("id").asString();
+    Map<String, Object> saved = repo.replace(ANN, tab); // and saves something else without having seen the new one
+    assertEquals(1, ((List<?>) saved.get("kept")).size());
+    assertNotNull(repo.transaction(ANN, id));
+    tab.put("rev", saved.get("rev")); // now it has seen it, so leaving it out means the person deleted it
+    repo.replace(ANN, tab);
+    assertNull(repo.transaction(ANN, id));
+  }
+
+  /* ---------------- helpers ---------------- */
+
+  JsonNode connect(String user) throws Exception {
+    String client = client();
+    HttpResponse<String> r = exchange(code(user, client), client, VERIFIER);
+    assertEquals(200, r.statusCode(), r.body());
+    return json.readTree(r.body());
+  }
+  String client() throws Exception {
+    HttpResponse<String> r = send("POST", "/oauth/register", null, "application/json", "{\"client_name\":\"Claude\",\"redirect_uris\":[\"" + BACK + "\"]}");
+    assertEquals(201, r.statusCode(), r.body());
+    return json.readTree(r.body()).path("client_id").asString();
+  }
+  HttpResponse<String> authorize(String client, String back) throws Exception {
+    return send("GET", "/oauth/authorize?" + form(Map.of("response_type", "code", "client_id", client, "redirect_uri", back, "code_challenge", McpAuth.sha256(VERIFIER), "code_challenge_method", "S256", "state", "a b&c=d", "resource", "https://api.test/mcp")), null, null, null);
+  }
+  String code(String user, String client) throws Exception {
+    String to = authorize(client, BACK).headers().firstValue("Location").orElseThrow();
+    assertTrue(to.startsWith("https://app.test/#/connect?request="), to);
+    HttpResponse<String> r = send("POST", "/api/oauth/decide", login(user), "application/json", "{\"answer\":\"yes\",\"request\":\"" + to.substring(to.indexOf('=') + 1) + "\"}");
+    String back = json.readTree(r.body()).path("redirect").asString();
+    assertTrue(back.startsWith(BACK + "?code=") && back.endsWith("&state=a%20b%26c%3Dd"), back);
+    return back.replaceAll(".*[?&]code=([^&]+).*", "$1");
+  }
+  HttpResponse<String> exchange(String code, String client, String verifier) throws Exception {
+    return send("POST", "/oauth/token", null, "application/x-www-form-urlencoded", form(Map.of("grant_type", "authorization_code", "code", code, "client_id", client, "redirect_uri", BACK, "code_verifier", verifier)));
+  }
+  HttpResponse<String> refresh(String token, String client) throws Exception {
+    return send("POST", "/oauth/token", null, "application/x-www-form-urlencoded", form(Map.of("grant_type", "refresh_token", "refresh_token", token, "client_id", client)));
+  }
+  JsonNode rawTool(JsonNode pass, String name, String args) throws Exception {
+    HttpResponse<String> r = send("POST", "/mcp", pass.path("access_token").asString(), "application/json", rpc("tools/call", "{\"name\":\"" + name + "\",\"arguments\":" + args + "}"));
+    assertEquals(200, r.statusCode(), r.body());
+    return json.readTree(r.body()).path("result");
+  }
+  JsonNode tool(JsonNode pass, String name, String args) throws Exception {
+    JsonNode r = rawTool(pass, name, args);
+    assertFalse(r.path("isError").asBoolean(), r.toString());
+    return json.readTree(r.path("content").path(0).path("text").asString());
+  }
+  static String rpc(String method, String params) { return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}"; }
+  String login(String user) {
+    JwtClaimsSet c = JwtClaimsSet.builder().subject(user).expiresAt(Instant.now().plusSeconds(600)).build();
+    return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), c)).getTokenValue();
+  }
+  static String form(Map<String, String> f) {
+    return f.entrySet().stream().map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8)).collect(java.util.stream.Collectors.joining("&"));
+  }
+  HttpResponse<String> send(String method, String path, String bearer, String type, String body) throws Exception {
+    HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + env.getProperty("local.server.port") + path)).method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+    if (bearer != null) b.header("Authorization", "Bearer " + bearer);
+    if (type != null) b.header("Content-Type", type);
+    return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+  }
+}

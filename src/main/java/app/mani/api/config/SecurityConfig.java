@@ -1,5 +1,6 @@
 package app.mani.api.config;
 
+import app.mani.api.McpAuth;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -8,6 +9,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -34,6 +36,22 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+  /** The MCP server and the sign-in steps for it. It takes only its own passes, never the web app's token. */
+  @Bean
+  @Order(1)
+  SecurityFilterChain mcpChain(HttpSecurity http, McpAuth auth) throws Exception {
+    String challenge = "Bearer resource_metadata=\"" + auth.metadataUrl() + "\"";
+    http.securityMatcher("/mcp", "/oauth/**", "/.well-known/**")
+        .csrf(c -> c.disable())
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .authorizeHttpRequests(a -> a.requestMatchers("/mcp").authenticated().anyRequest().permitAll())
+        .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(auth.accessDecoder())).authenticationEntryPoint((req, res, e) -> {
+          res.setHeader("WWW-Authenticate", challenge + (req.getHeader("Authorization") == null ? "" : ", error=\"invalid_token\""));
+          res.setStatus(401);
+        }));
+    return http.build();
+  }
 
   @Bean
   SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -64,12 +82,15 @@ public class SecurityConfig {
   JwtDecoder jwtDecoder(SecretKey key, JdbcTemplate jdbc) {
     NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
     // A signed, unexpired token is not enough: the account must still exist, or a deleted user's open app keeps saving data.
+    // Login tokens have no audience. Anything that names one (a pass for the MCP server, for example) is not a login.
+    OAuth2TokenValidator<Jwt> notForTheMcp = token -> token.getAudience() == null || token.getAudience().isEmpty() ? OAuth2TokenValidatorResult.success()
+        : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this token is for something else", null));
     OAuth2TokenValidator<Jwt> accountExists = token -> {
       Integer found = jdbc.queryForObject("select count(*) from neon_auth.\"user\" where id::text = ? and banned is not true", Integer.class, token.getSubject());
       return found != null && found > 0 ? OAuth2TokenValidatorResult.success()
           : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this account no longer exists", null));
     };
-    decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), accountExists));
+    decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), notForTheMcp, accountExists));
     return decoder;
   }
 

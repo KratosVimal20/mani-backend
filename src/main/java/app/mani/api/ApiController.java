@@ -35,8 +35,7 @@ public class ApiController {
   Map<String, Object> replaceState(@AuthenticationPrincipal Jwt me, @RequestBody Map<String, Object> state) {
     if (!(state.get("wallets") instanceof List<?> w) || w.isEmpty()) throw bad("state needs at least one wallet");
     if (!(state.get("categories") instanceof List<?>)) throw bad("state needs a categories list");
-    repo.replace(me.getSubject(), state);
-    return Map.of("status", "saved");
+    return repo.replace(me.getSubject(), state);
   }
 
   /** Deletes all of the user's data (not the account). Needs ?confirm=erase so it cannot happen by accident. */

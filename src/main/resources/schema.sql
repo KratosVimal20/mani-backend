@@ -56,3 +56,25 @@ create table if not exists setting (
   user_id text primary key default 'legacy',
   data    jsonb not null
 );
+
+-- Counts changes made outside the web app (by Claude). The web app saves everything at once, so the server uses
+-- this to notice transactions an open tab has not seen yet, and keeps them.
+create table if not exists account_rev (
+  user_id text primary key,
+  rev     bigint not null
+);
+alter table tx add column if not exists rev bigint not null default 0;
+
+-- One row per app (such as Claude) that a person allowed to use their account. Deleting the row cuts it off at once.
+create table if not exists mcp_grant (
+  id          text primary key,
+  user_id     text not null,
+  client_hash text not null,
+  client_name text not null,
+  token_hash  text not null,
+  prev_hash   text,
+  rotated_at  timestamptz not null default now(),
+  created_at  timestamptz not null default now(),
+  last_used   timestamptz not null default now()
+);
+create index if not exists mcp_grant_user_idx on mcp_grant (user_id);

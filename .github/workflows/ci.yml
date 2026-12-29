@@ -24,6 +24,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mani
       MANI_DB_SSLMODE: disable
+      MANI_TEST_DB: "true" # this database is thrown away, so the tests may write to it
       MANI_JWT_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
     steps:
       - uses: actions/checkout@v4
