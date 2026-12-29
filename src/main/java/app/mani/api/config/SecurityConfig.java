@@ -46,7 +46,7 @@ public class SecurityConfig {
         .csrf(c -> c.disable())
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(a -> a.requestMatchers("/mcp").authenticated().anyRequest().permitAll())
-        .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(auth.accessDecoder())).authenticationEntryPoint((req, res, e) -> {
+        .oauth2ResourceServer(o -> o.protectedResourceMetadata(m -> m.protectedResourceMetadataCustomizer(auth::describe)).jwt(j -> j.decoder(auth.accessDecoder())).authenticationEntryPoint((req, res, e) -> {
           res.setHeader("WWW-Authenticate", challenge + (req.getHeader("Authorization") == null ? "" : ", error=\"invalid_token\""));
           res.setStatus(401);
         }));

@@ -104,6 +104,16 @@ class McpTest {
   }
 
   @Test
+  void saysWhereToLogIn() throws Exception {
+    for (String path : List.of("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp")) {
+      JsonNode m = json.readTree(send("GET", path, null, null, null).body());
+      assertEquals("https://api.test/mcp", m.path("resource").asString());
+      assertEquals("https://api.test", m.path("authorization_servers").path(0).asString());
+    }
+    assertEquals("https://api.test/oauth/authorize", json.readTree(send("GET", "/.well-known/oauth-authorization-server", null, null, null).body()).path("authorization_endpoint").asString());
+  }
+
+  @Test
   void codesAndRefreshTokensWorkOnce() throws Exception {
     String client = client(), code = code(ANN, client);
     assertEquals(400, exchange(code, client, "w".repeat(50)).statusCode()); // someone who stole the code lacks the verifier

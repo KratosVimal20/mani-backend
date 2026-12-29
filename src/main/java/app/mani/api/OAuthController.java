@@ -36,11 +36,6 @@ public class OAuthController {
 
   /* ---------------- how Claude finds its way ---------------- */
 
-  @GetMapping({ "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp" })
-  Map<String, Object> resource() {
-    return Map.of("resource", auth.resource, "authorization_servers", List.of(auth.issuer), "bearer_methods_supported", List.of("header"), "resource_name", "MANI");
-  }
-
   @GetMapping("/.well-known/oauth-authorization-server")
   Map<String, Object> server() {
     Map<String, Object> m = new LinkedHashMap<>();

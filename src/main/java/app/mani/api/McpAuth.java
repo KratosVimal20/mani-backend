@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.server.resource.OAuth2ProtectedResourceMetadata;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Component;
 
@@ -47,6 +48,11 @@ public class McpAuth {
     this.key = key;
     this.issuer = apiUrl.trim().replaceAll("/+$", "");
     this.resource = issuer + "/mcp";
+  }
+
+  /** Spring serves /.well-known/oauth-protected-resource itself; this fills in where to log in, which Claude needs. */
+  public void describe(OAuth2ProtectedResourceMetadata.Builder b) {
+    b.resource(resource).authorizationServer(issuer).resourceName("MANI").tlsClientCertificateBoundAccessTokens(false);
   }
 
   public String metadataUrl() { return issuer + "/.well-known/oauth-protected-resource/mcp"; }
