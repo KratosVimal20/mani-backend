@@ -39,7 +39,7 @@ Before going live, trust the web app's address: `neon neon-auth domain add https
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/health` | Checks the database connection (open) |
+| `GET /api/health` | Says the API is up (open). On Render the API visits it every 10 minutes to stay awake, so it must not use the database |
 | `POST /api/auth/register`, `POST /api/auth/login` | Create an account / log in (open) |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | Email a password reset link / set a new password with it (open) |
 | `GET /api/auth/me` | The logged-in user |

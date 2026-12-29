@@ -21,7 +21,7 @@ public class ApiController {
 
   @GetMapping("/health")
   Map<String, Object> health() {
-    repo.wallets("-"); // touches the database so a bad connection shows up here
+    // No database call: this is visited around the clock, and Neon must be able to sleep. Start-up already fails on a bad connection.
     return Map.of("status", "ok");
   }
 
