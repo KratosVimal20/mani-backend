@@ -11,9 +11,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -57,7 +59,7 @@ public class StateRepository {
    */
   @Transactional
   public Map<String, Object> replace(String uid, Map<String, Object> s) {
-    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    startWriting(uid);
     long seen = s.get("rev") instanceof Number n ? n.longValue() : 0, now = rev(uid);
     Map<String, Long> revs = new HashMap<>();
     jdbc.query("select id, rev from tx where user_id = ? and rev > 0", rs -> { revs.put(rs.getString(1), rs.getLong(2)); }, uid);
@@ -92,6 +94,27 @@ public class StateRepository {
   @Transactional
   public void erase(String uid) {
     for (String t : List.of("tx", "wallet", "category", "doc", "setting")) jdbc.update("delete from " + t + " where user_id = ?", uid);
+  }
+
+  /** For an account "u" in neon_auth."user" that may be used: not banned, and not deleted by its owner. */
+  public static final String ACTIVE = "u.banned is not true and not exists (select 1 from account_rev d where d.user_id = u.id::text and d.deleted_at is not null)";
+
+  public boolean active(String uid) {
+    Integer n = jdbc.queryForObject("select count(*) from neon_auth.\"user\" u where u.id::text = ? and " + ACTIVE, Integer.class, uid);
+    return n != null && n > 0;
+  }
+
+  public boolean deleted(String uid) {
+    Integer n = jdbc.queryForObject("select count(*) from account_rev where user_id = ? and deleted_at is not null", Integer.class, uid);
+    return n != null && n > 0;
+  }
+
+  /** Soft delete: locks everyone out, including connected apps, but keeps the data so the account can be restored. */
+  @Transactional
+  public void deleteAccount(String uid) {
+    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    jdbc.update("insert into account_rev (user_id, rev, deleted_at) values (?, 0, now()) on conflict (user_id) do update set deleted_at = now()", uid);
+    for (String t : List.of("mcp_grant", "push_sub")) jdbc.update("delete from " + t + " where user_id = ?", uid);
   }
 
   /* ---------------- reads ---------------- */
@@ -162,7 +185,7 @@ public class StateRepository {
   /** Inserts or updates one of this user's transactions and returns it. */
   @Transactional
   public Map<String, Object> saveTx(String uid, Map<String, Object> t) {
-    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    startWriting(uid);
     Long rev = jdbc.queryForObject("insert into account_rev (user_id, rev) values (?, 1) on conflict (user_id) do update set rev = account_rev.rev + 1 returning rev", Long.class, uid);
     String id = str(t.get("id"));
     // Same shape as the web app's ids, which sort by creation time.
@@ -177,6 +200,12 @@ public class StateRepository {
   }
 
   /* ---------------- helpers ---------------- */
+
+  /** One write at a time per person. A save that was still waiting when the account got deleted must not change it. */
+  private void startWriting(String uid) {
+    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    if (!active(uid)) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "this account no longer exists");
+  }
 
   private void insertTx(String uid, Map<String, Object> t, long rev) {
     Object labels = t.get("labels");

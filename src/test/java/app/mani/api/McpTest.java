@@ -35,6 +35,7 @@ class McpTest {
   @Autowired JwtEncoder encoder;
   @Autowired Environment env;
   @Autowired StateRepository repo;
+  @Autowired AuthController auth;
   final JsonMapper json = new JsonMapper();
   final HttpClient http = HttpClient.newHttpClient();
 
@@ -131,6 +132,17 @@ class McpTest {
   }
 
   @Test
+  void remindersTakeWhatTheWebAppSends() throws Exception {
+    String key = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(WebPush.raw((java.security.interfaces.ECPublicKey) WebPush.newKeys().getPublic()));
+    String at = "https://fcm.googleapis.com/fcm/send/mani-test", device = "{\"endpoint\":\"" + at + "\",\"expirationTime\":null,\"keys\":{\"p256dh\":\"" + key + "\",\"auth\":\"AAAAAAAAAAAAAAAAAAAAAA\"}}";
+    assertEquals(401, send("POST", "/api/push", null, "application/json", device).statusCode());
+    assertEquals(200, send("POST", "/api/push", login(ANN), "application/json", device).statusCode());
+    assertEquals(ANN, jdbc.queryForObject("select user_id from push_sub where endpoint = ?", String.class, at));
+    assertEquals(200, send("POST", "/api/push/off", login(ANN), "application/json", "{\"endpoint\":\"" + at + "\"}").statusCode());
+    assertEquals(0, jdbc.queryForObject("select count(*) from push_sub where endpoint = ?", Integer.class, at));
+  }
+
+  @Test
   void onlyKnownAppsMayConnect() throws Exception {
     for (String bad : List.of("https://evil.test/cb", "https://claude.ai.evil.test/api/mcp/auth_callback", "https://claude.ai/other", "http://localhost@evil.test/cb", "http://192.168.0.5/cb", "javascript:alert(1)"))
       assertEquals(400, send("POST", "/oauth/register", null, "application/json", "{\"redirect_uris\":[\"" + bad + "\"]}").statusCode(), bad);
@@ -153,7 +165,33 @@ class McpTest {
     assertNull(repo.transaction(ANN, id));
   }
 
+  @Test
+  void deletingAnAccountLocksItButKeepsTheData() throws Exception {
+    JsonNode ann = connect(ANN), ben = connect(BEN);
+    tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":5,\"category\":\"Groceries\"}");
+    assertEquals(400, send("POST", "/api/auth/delete", login(ANN), "application/json", "{\"email\":\"" + BEN + "@mani.test\"}").statusCode());
+    assertEquals(401, send("POST", "/api/auth/delete", ann.path("access_token").asString(), "application/json", "{\"email\":\"" + ANN + "@mani.test\"}").statusCode());
+    Map<String, Object> late = repo.load(ANN);
+    assertEquals(200, send("POST", "/api/auth/delete", login(ANN), "application/json", "{\"email\":\" " + ANN.toUpperCase() + "@mani.test\"}").statusCode());
+    assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> repo.replace(ANN, late)); // a save that was still on its way
+    assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> auth.session(signedIn(ANN)));
+    assertEquals(0, jdbc.queryForObject("select count(*) from mcp_grant where user_id = ?", Integer.class, ANN));
+    assertEquals(1, jdbc.queryForObject("select count(*) from tx where user_id = ?", Integer.class, ANN)); // kept
+    assertEquals(401, send("GET", "/api/state", login(ANN), null, null).statusCode());
+    assertEquals(401, send("POST", "/mcp", ann.path("access_token").asString(), "application/json", rpc("tools/list", "{}")).statusCode());
+    assertEquals(777, tool(ben, "get_overview", "{}").path("total_balance").asDouble());
+    assertEquals(200, send("GET", "/api/state", login(BEN), null, null).statusCode());
+
+    jdbc.update("update account_rev set deleted_at = null where user_id = ?", ANN); // restored
+    assertNotNull(auth.session(signedIn(ANN)).get("token"));
+    assertTrue(send("GET", "/api/state", login(ANN), null, null).body().contains("\"amount\":5"));
+    assertEquals(401, send("POST", "/mcp", ann.path("access_token").asString(), "application/json", rpc("tools/list", "{}")).statusCode()); // apps must ask again
+  }
+
   /* ---------------- helpers ---------------- */
+
+  /** What Neon Auth answers after a correct password. */
+  NeonAuth.Reply signedIn(String user) { return new NeonAuth.Reply(200, json.readTree("{\"user\":{\"id\":\"" + user + "\",\"email\":\"" + user + "@mani.test\"}}"), null); }
 
   JsonNode connect(String user) throws Exception {
     String client = client();

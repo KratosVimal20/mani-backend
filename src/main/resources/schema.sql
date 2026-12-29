@@ -64,6 +64,8 @@ create table if not exists account_rev (
   rev     bigint not null
 );
 alter table tx add column if not exists rev bigint not null default 0;
+-- Set when the person deleted their account. Nothing is erased, but nobody can log in to it. Set it back to null to restore the account.
+alter table account_rev add column if not exists deleted_at timestamptz;
 
 -- One row per app (such as Claude) that a person allowed to use their account. Deleting the row cuts it off at once.
 create table if not exists mcp_grant (
@@ -78,3 +80,20 @@ create table if not exists mcp_grant (
   last_used   timestamptz not null default now()
 );
 create index if not exists mcp_grant_user_idx on mcp_grant (user_id);
+
+-- Phones and browsers that want bill reminders. last_day: the last day (in the person's time zone) a reminder was sent.
+create table if not exists push_sub (
+  endpoint   text primary key,
+  user_id    text not null,
+  p256dh     text not null,
+  auth       text not null,
+  last_day   date,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_sub_user_idx on push_sub (user_id);
+-- The key pair that identifies this server to the push services. Made by itself on first use; it gives no access to any data.
+create table if not exists push_key (
+  id          int primary key check (id = 1),
+  private_key text not null,
+  public_key  text not null
+);

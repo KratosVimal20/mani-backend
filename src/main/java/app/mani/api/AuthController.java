@@ -32,16 +32,18 @@ public class AuthController {
   private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
   private final JdbcTemplate jdbc;
+  private final StateRepository repo;
   private final NeonAuth neon;
   private final JwtEncoder jwt;
   private final boolean registrationOpen;
   private final long tokenDays;
   private final String appUrl;
 
-  public AuthController(JdbcTemplate jdbc, NeonAuth neon, JwtEncoder jwt,
+  public AuthController(JdbcTemplate jdbc, StateRepository repo, NeonAuth neon, JwtEncoder jwt,
       @Value("${mani.registration-open:true}") boolean registrationOpen, @Value("${mani.token-days:30}") long tokenDays,
       @Value("${mani.app-url:http://localhost:4200}") String appUrl) {
     this.jdbc = jdbc;
+    this.repo = repo;
     this.neon = neon;
     this.jwt = jwt;
     this.registrationOpen = registrationOpen;
@@ -102,12 +104,21 @@ public class AuthController {
     return user(rows.get(0).get("id"), rows.get(0).get("email"), rows.get(0).get("name"));
   }
 
+  /** Closes the account. Its data stays in the database (see deleteAccount). The person types their email, so it cannot happen by a stray click. */
+  @PostMapping("/delete")
+  Map<String, Object> delete(@AuthenticationPrincipal Jwt me, @RequestBody Map<String, String> body) {
+    if (!clean(body.get("email")).equalsIgnoreCase(String.valueOf(me(me).get("email")))) throw bad("that is not the email of this account");
+    repo.deleteAccount(me.getSubject());
+    return Map.of("status", "deleted");
+  }
+
   /* ---------------- helpers ---------------- */
 
   Map<String, Object> session(NeonAuth.Reply r) {
     String id = r.body().path("user").path("id").asString("");
     String email = r.body().path("user").path("email").asString("");
     if (id.isEmpty()) throw refused("login", r);
+    if (repo.deleted(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This account was deleted. To get it back, write to the address in the privacy policy.");
     Instant now = Instant.now();
     JwtClaimsSet claims = JwtClaimsSet.builder().subject(id).issuedAt(now).expiresAt(now.plus(Duration.ofDays(tokenDays))).claim("email", email).build();
     String token = jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();

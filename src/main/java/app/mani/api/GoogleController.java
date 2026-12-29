@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * "Continue with Google". The browser visits these two addresses directly (not with fetch):
@@ -73,6 +74,8 @@ public class GoogleController {
       }
       // In the fragment, the token is never sent to the web server or written to its logs.
       return back("token=" + auth.session(r).get("token") + "&state=" + parts[0], cookie("", 0));
+    } catch (ResponseStatusException e) {
+      return back(e.getStatusCode() == HttpStatus.FORBIDDEN ? "error=deleted" : "error=1", cookie("", 0));
     } catch (RuntimeException e) {
       log.error("Google sign-in could not finish", e);
       return back("error=1", cookie("", 0));

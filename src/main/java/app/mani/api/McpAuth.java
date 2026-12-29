@@ -73,7 +73,7 @@ public class McpAuth {
   /** Checks the pass on each MCP call: ours, for the MCP, unexpired, still allowed by the person, and the account still exists. */
   public JwtDecoder accessDecoder() {
     return decoder(resource, t -> {
-      Integer n = jdbc.queryForObject("select count(*) from mcp_grant g join neon_auth.\"user\" u on u.id::text = g.user_id where g.id = ? and g.user_id = ? and u.banned is not true",
+      Integer n = jdbc.queryForObject("select count(*) from mcp_grant g join neon_auth.\"user\" u on u.id::text = g.user_id where g.id = ? and g.user_id = ? and " + StateRepository.ACTIVE,
           Integer.class, t.getClaimAsString("gid"), t.getSubject());
       return n != null && n > 0 ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "access was removed", null));
     });
@@ -104,7 +104,7 @@ public class McpAuth {
     Code c = codes.remove(code); // gone after the first try, right or wrong
     if (c == null || c.expires().isBefore(Instant.now()) || !c.clientId().equals(clientId) || !c.redirectUri().equals(redirectUri) || !same(sha256(verifier), c.challenge())) return null;
     String gid = secret().substring(0, 22), refresh = secret();
-    int added = jdbc.update("insert into mcp_grant (id, user_id, client_hash, client_name, token_hash) select ?, id::text, ?, ?, ? from neon_auth.\"user\" where id::text = ? and banned is not true",
+    int added = jdbc.update("insert into mcp_grant (id, user_id, client_hash, client_name, token_hash) select ?, u.id::text, ?, ?, ? from neon_auth.\"user\" u where u.id::text = ? and " + StateRepository.ACTIVE,
         gid, sha256(clientId), c.clientName(), sha256(refresh), c.userId());
     return added == 1 ? tokens(gid, c.userId(), refresh) : null;
   }
@@ -123,8 +123,8 @@ public class McpAuth {
         update mcp_grant g set prev_hash = token_hash, token_hash = ?, rotated_at = now(), last_used = now()
         where id = ? and client_hash = ? and last_used > now() - interval '90 days'
           and (token_hash = ? or (prev_hash = ? and rotated_at > now() - interval '1 minute'))
-          and exists (select 1 from neon_auth."user" u where u.id::text = g.user_id and u.banned is not true)
-        returning user_id""", String.class, sha256(next), gid, sha256(clientId), old, old);
+          and exists (select 1 from neon_auth."user" u where u.id::text = g.user_id and %s)
+        returning user_id""".formatted(StateRepository.ACTIVE), String.class, sha256(next), gid, sha256(clientId), old, old);
     if (!user.isEmpty()) return tokens(gid, user.get(0), next);
     jdbc.update("delete from mcp_grant where id = ? and prev_hash = ?", gid, old);
     return null;

@@ -1,6 +1,7 @@
 package app.mani.api.config;
 
 import app.mani.api.McpAuth;
+import app.mani.api.StateRepository;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -11,7 +12,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -79,17 +79,14 @@ public class SecurityConfig {
   JwtEncoder jwtEncoder(SecretKey key) { return new NimbusJwtEncoder(new ImmutableSecret<>(key)); }
 
   @Bean
-  JwtDecoder jwtDecoder(SecretKey key, JdbcTemplate jdbc) {
+  JwtDecoder jwtDecoder(SecretKey key, StateRepository repo) {
     NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
-    // A signed, unexpired token is not enough: the account must still exist, or a deleted user's open app keeps saving data.
+    // A signed, unexpired token is not enough: the account must still be in use, or a deleted user's open app keeps saving data.
     // Login tokens have no audience. Anything that names one (a pass for the MCP server, for example) is not a login.
     OAuth2TokenValidator<Jwt> notForTheMcp = token -> token.getAudience() == null || token.getAudience().isEmpty() ? OAuth2TokenValidatorResult.success()
         : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this token is for something else", null));
-    OAuth2TokenValidator<Jwt> accountExists = token -> {
-      Integer found = jdbc.queryForObject("select count(*) from neon_auth.\"user\" where id::text = ? and banned is not true", Integer.class, token.getSubject());
-      return found != null && found > 0 ? OAuth2TokenValidatorResult.success()
-          : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this account no longer exists", null));
-    };
+    OAuth2TokenValidator<Jwt> accountExists = token -> repo.active(token.getSubject()) ? OAuth2TokenValidatorResult.success()
+        : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "this account no longer exists", null));
     decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), notForTheMcp, accountExists));
     return decoder;
   }

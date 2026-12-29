@@ -29,6 +29,8 @@ Accounts are held by [Neon Auth](https://neon.com/docs/auth/overview) (managed B
 
 `POST /api/auth/register` and `POST /api/auth/login` return `{ "token", "user": { "id", "email", "name" } }`. Send the token on every other call as `Authorization: Bearer <token>`. Tokens last `MANI_TOKEN_DAYS` days and stop working as soon as the account is deleted or banned.
 
+**Deleted accounts** are only marked: `account_rev.deleted_at` is set, nobody can log in and connected apps are cut off, but the data stays. To restore one: `update account_rev set deleted_at = null where user_id = '<id>'`. The email cannot be used for a new account meanwhile. If someone asks for their data to be erased, delete their rows and their row in `neon_auth."user"`.
+
 **Google:** the browser visits `GET /api/auth/google?state=<random>`; after Google, the API redirects to `<MANI_APP_URL>/#/google?token=...&state=...`. Put your own Google client in Neon Auth, and trust the API's address too: `neon neon-auth domain add https://your-api`. `MANI_REGISTRATION_OPEN=false` does not stop new Google accounts.
 
 **Forgot password:** `POST /api/auth/forgot` makes Neon Auth email a reset link that returns to `<MANI_APP_URL>/?reset=1&token=...`; `POST /api/auth/reset` with `{ "token", "password" }` sets the new password.
@@ -45,6 +47,10 @@ How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpCo
 
 The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions Claude changed after that are kept and returned as `kept`.
 
+## Bill reminders
+
+A phone or browser that turns on reminders gets one notification from 9:00 its owner's time when a repeating payment is due today or tomorrow. `Reminders` looks once an hour (more often would keep the free database awake) and `WebPush` encrypts and sends. The server's push keys are made on first use and kept in `push_key`; there is nothing to set up. iPhones only allow this for apps on the home screen.
+
 ## Endpoints
 
 | Endpoint | Purpose |
@@ -53,6 +59,10 @@ The web app saves its whole state at once, so `GET /api/state` returns a `rev` t
 | `POST /api/auth/register`, `POST /api/auth/login` | Create an account / log in (open) |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | Email a password reset link / set a new password with it (open) |
 | `GET /api/auth/me` | The logged-in user |
+| `GET /api/push` | The key browsers need to subscribe |
+| `POST /api/push` | Turn on reminders for a device: the browser's subscription, plus `hello: true` for a first notification |
+| `POST /api/push/off` | Turn them off: `{ "endpoint" }` |
+| `POST /api/auth/delete` | Close the logged-in user's account. Needs `{ "email" }` to match. The data is kept |
 | `GET /api/state`, `PUT /api/state` | The whole app data of the logged-in user (what the Angular app syncs). `PUT` replaces everything and refuses an empty wallet list |
 | `DELETE /api/state?confirm=erase` | Erase the logged-in user's data |
 | `GET /api/transactions` | List, newest first. Filters: `from`, `to`, `walletId`, `type`, `limit` |
