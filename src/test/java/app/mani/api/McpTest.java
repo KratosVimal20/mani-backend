@@ -86,6 +86,38 @@ class McpTest {
   }
 
   @Test
+  void todaysPlanFollowsWhatIsEntered() throws Exception {
+    JsonNode ann = connect(ANN);
+    assertTrue(tool(ann, "get_plan", "{}").path("note").asString().startsWith("No saving goal has a plan"));
+
+    String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kuala_Lumpur")).toString(), end = java.time.LocalDate.parse(today).plusDays(85).toString();
+    Map<String, Object> s = state(100);
+    s.put("categories", List.of(Map.of("id", "c1", "name", "Groceries", "type", "expense"), Map.of("id", "c2", "name", "Rent", "type", "expense"), Map.of("id", "c3", "name", "Side job", "type", "income")));
+    s.put("recurring", List.of(Map.of("id", "r1", "type", "expense", "walletId", "w1", "catId", "c1", "amount", 55, "note", "Gym", "freq", "monthly", "next", end)));
+    s.put("txs", List.of(Map.of("id", "t1", "type", "expense", "walletId", "w1", "catId", "c1", "amount", 7, "date", today, "note", "Put aside"), Map.of("id", "t2", "type", "expense", "walletId", "w1", "catId", "c1", "amount", 55, "date", today, "note", "Gym")));
+    Map<String, Object> plan = Map.of("start", today, "prior", List.of("k1"), "pauses", List.of(), "rules", List.of(Map.of("from", today, "rhythm", "daily", "word", "grab", "limit", 30, "skip", List.of("c2"))));
+    s.put("goals", List.of(Map.of("id", "g1", "name", "iPhone", "target", 4257, "deadline", end, "contribs", List.of(Map.of("id", "k1", "date", today, "amount", 7, "txId", "t1")), "plan", plan),
+        Map.of("id", "g2", "name", "Car", "target", 9000, "deadline", "", "contribs", List.of()), Map.of("id", "g3", "name", "Done", "target", 5, "deadline", "", "contribs", List.of(Map.of("id", "k2", "date", today, "amount", 5)))));
+    repo.replace(ANN, s);
+
+    JsonNode all = tool(ann, "get_plan", "{}"), p = all.path("plans").path(0); // the gym bill and the money put aside are not spending
+    assertEquals("[\"Car\"]", all.path("goals_without_a_plan").toString());
+    assertEquals(List.of("iPhone", "running", "today"), List.of(p.path("goal").asString(), p.path("status").asString(), p.path("period").asString()));
+    assertEquals(List.of(50.0, 0.0, 30.0), List.of(p.path("earn").path("amount").asDouble(), p.path("spend").path("spent").asDouble(), p.path("spend").path("at_most").asDouble()));
+
+    tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":45,\"category\":\"Groceries\"}");
+    tool(ann, "add_transaction", "{\"type\":\"income\",\"amount\":20,\"category\":\"Side job\",\"labels\":[\"Grab\"]}");
+    p = tool(ann, "get_plan", "{}").path("plans").path(0);
+    assertEquals(List.of(65.0, 20.0, 45.0), List.of(p.path("earn").path("amount").asDouble(), p.path("earn").path("done").asDouble(), p.path("earn").path("to_go").asDouble()));
+    assertEquals(15, p.path("spend").path("over").asDouble());
+    tool(ann, "add_transaction", "{\"type\":\"income\",\"amount\":60,\"category\":\"Side job\",\"note\":\"grab\"}");
+    p = tool(ann, "get_plan", "{}").path("plans").path(0);
+    assertEquals(List.of(0.0, 15.0), List.of(p.path("earn").path("to_go").asDouble(), p.path("ahead_after_today").asDouble()));
+    assertEquals("Done for today.", p.path("note").asString());
+    assertTrue(tool(connect(BEN), "get_plan", "{}").path("plans").isEmpty());
+  }
+
+  @Test
   void passesOnlyWorkWhereTheyBelong() throws Exception {
     JsonNode ann = connect(ANN);
     String pass = ann.path("access_token").asString();
