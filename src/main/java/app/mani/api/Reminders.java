@@ -139,7 +139,7 @@ public class Reminders {
     return lines.size() <= 4 ? String.join("\n", lines) : String.join("\n", lines.subList(0, 3)) + "\nand " + (lines.size() - 3) + " more";
   }
 
-  private static LocalDate step(LocalDate d, String freq) {
+  static LocalDate step(LocalDate d, String freq) {
     return switch (freq) { case "daily" -> d.plusDays(1); case "weekly" -> d.plusWeeks(1); case "monthly" -> d.plusMonths(1); default -> d.plusYears(1); };
   }
 
