@@ -44,7 +44,7 @@ public class McpTools {
     read("get_budgets", "Budgets", "Each budget with its limit, what is spent so far in its period and what is left.", Map.of(), (b, a) -> budgets(b));
     read("get_goals", "Saving goals", "Each saving goal with its target, what is saved and its deadline.", Map.of(), (b, a) -> goals(b));
     read("get_plan", "Today's plan", "What the plan for a saving goal asks for today (or this week): how much may be spent, how much to earn or put aside, what is done and still to go, whether the person is ahead or behind, "
-        + "and how the last days went. Amounts are in the main currency. A plan is made, changed and paused in the MANI app.", Map.of(), (b, a) -> plans(b));
+        + "and how the last days went. What to earn follows what was spent so far, so it grows with each expense. Amounts are in the main currency. A plan is made, changed and paused in the MANI app.", Map.of(), (b, a) -> plans(b));
     read("list_upcoming", "Upcoming payments", "Repeating income, payments and automatic savings with the next date of each.", Map.of(), (b, a) -> upcoming(b));
     read("list_categories", "Categories", "The names of the income and expense categories.", Map.of(), (b, a) -> Map.of("expense", names(b.cats("expense")), "income", names(b.cats("income"))));
 
@@ -163,8 +163,10 @@ public class McpTools {
     double over = limited ? Math.max(0, s.spent() - s.limit()) : 0, need = s.target() + over, ready = Math.max(0, Math.min(s.waiting(), missing)), left = Math.max(0, missing - Math.max(0, s.waiting()));
 
     Map<String, Object> spend = !daily || !limited ? null : map("at_most", round(s.spendMax()), "spent", round(s.spent()), "left", round(Math.max(0, s.spendMax() - s.spent())), "over", some(s.spent() - s.spendMax()));
-    Map<String, Object> earn = !daily || word.isEmpty() && limited || need <= 0.005 ? null : map("amount", round(need), "done", round(Math.max(0, need - s.todo())), "to_go", round(s.todo()),
-        "to_go_if_nothing_more_is_spent", limited && s.enough() < s.todo() - 0.005 ? round(s.enough()) : null, "income_that_counts", word.isEmpty() ? null : word, "planned_hours", some(s.time()));
+    // With a spending limit, what there is to earn follows what was really spent: money not spent yet needs no earning.
+    double toGo = limited ? s.enough() : s.todo(), asked = limited ? Math.max(0, need - Math.max(0, s.limit() - s.spent())) : need;
+    Map<String, Object> earn = !daily || word.isEmpty() && limited || need <= 0.005 ? null : map("amount", round(asked), "done", round(Math.max(0, asked - toGo)), "to_go", round(toGo),
+        "to_go_if_the_whole_limit_is_spent", toGo < s.todo() - 0.005 ? round(s.todo()) : null, "income_that_counts", word.isEmpty() ? null : word, "planned_hours", some(s.time()));
     String note = switch (s.status()) {
       case "paused" -> "Paused. These days ask for nothing, and spending does not count against the plan.";
       case "late" -> "The deadline has passed. A new deadline can be chosen in the MANI app.";
