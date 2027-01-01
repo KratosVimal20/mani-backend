@@ -36,6 +36,7 @@ class McpTest {
   @Autowired Environment env;
   @Autowired StateRepository repo;
   @Autowired AuthController auth;
+  @Autowired Eraser eraser;
   final JsonMapper json = new JsonMapper();
   final HttpClient http = HttpClient.newHttpClient();
 
@@ -45,6 +46,9 @@ class McpTest {
     if (jdbc.queryForObject("select to_regclass('neon_auth.user')::text", String.class) == null) {
       jdbc.execute("create schema if not exists neon_auth");
       jdbc.execute("create table neon_auth.\"user\" (id uuid primary key, name text not null, email text not null, \"emailVerified\" boolean not null, banned boolean)");
+    }
+    if (jdbc.queryForObject("select to_regclass('neon_auth.verification')::text", String.class) == null) {
+      jdbc.execute("create table neon_auth.verification (id uuid primary key default gen_random_uuid(), identifier text not null, value text not null, \"expiresAt\" timestamptz not null)");
     }
     clean();
     for (String id : List.of(ANN, BEN)) {
@@ -57,7 +61,8 @@ class McpTest {
   void clean() {
     for (String id : List.of(ANN, BEN)) {
       repo.erase(id);
-      jdbc.update("delete from mcp_grant where user_id = ?", id);
+      for (String t : List.of("mcp_grant", "push_sub")) jdbc.update("delete from " + t + " where user_id = ?", id);
+      jdbc.update("delete from neon_auth.verification where value = ?", id);
       jdbc.update("delete from account_rev where user_id = ?", id);
       jdbc.update("delete from neon_auth.\"user\" where id::text = ?", id);
     }
@@ -250,7 +255,56 @@ class McpTest {
     assertEquals(401, send("POST", "/mcp", ann.path("access_token").asString(), "application/json", rpc("tools/list", "{}")).statusCode()); // apps must ask again
   }
 
+  @Test
+  void deletedAccountsAreErasedAfterThirtyDays() throws Exception {
+    JsonNode ann = connect(ANN), ben = connect(BEN);
+    for (JsonNode who : List.of(ann, ben)) tool(who, "add_transaction", "{\"type\":\"expense\",\"amount\":5,\"category\":\"Groceries\"}");
+    for (String id : List.of(ANN, BEN)) {
+      jdbc.update("insert into push_sub (endpoint, user_id, p256dh, auth) values (?, ?, 'x', 'x')", "https://push.test/" + id, id);
+      jdbc.update("insert into neon_auth.verification (identifier, value, \"expiresAt\") values (?, ?, now())", "reset-password:" + id, id);
+      if (neonSessions()) jdbc.update("insert into neon_auth.session (id, \"userId\", token, \"expiresAt\", \"createdAt\", \"updatedAt\") values (gen_random_uuid(), ?::uuid, ?, now(), now(), now())", id, "t-" + id);
+    }
+    Map<String, Integer> before = rows(BEN);
+    Map<String, Object> late = repo.load(ANN);
+    repo.deleteAccount(ANN);
+    Map<String, Integer> waiting = rows(ANN);
+
+    eraser.run();
+    assertEquals(waiting, rows(ANN)); // just deleted
+    deletedAgo("29 days 23 hours");
+    eraser.run();
+    assertEquals(waiting, rows(ANN)); // still time to change their mind
+    jdbc.update("update account_rev set deleted_at = null where user_id = ?", ANN);
+    assertFalse(repo.eraseForGood(ANN, Eraser.DAYS)); // restored at the last moment
+    assertEquals(waiting, rows(ANN));
+
+    deletedAgo("30 days 1 minute");
+    eraser.run();
+    assertEquals(Map.of(), rows(ANN)); // nothing left anywhere
+    assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> repo.replace(ANN, late)); // and a very late save brings nothing back
+    assertEquals(401, send("GET", "/api/state", login(ANN), null, null).statusCode());
+    assertEquals(Map.of(), rows(ANN));
+    assertEquals(before, rows(BEN));
+    assertEquals(772, tool(ben, "get_overview", "{}").path("total_balance").asDouble());
+  }
+
   /* ---------------- helpers ---------------- */
+
+  void deletedAgo(String time) { jdbc.update("update account_rev set deleted_at = now() - ?::interval where user_id = ?", time, ANN); }
+
+  boolean neonSessions() { return jdbc.queryForObject("select to_regclass('neon_auth.session')::text", String.class) != null; }
+
+  /** How many rows each table holds about someone. Finds the tables by itself, so one that is added later and forgotten in eraseForGood shows up. */
+  Map<String, Integer> rows(String user) {
+    Map<String, Integer> out = new java.util.TreeMap<>();
+    for (Map<String, Object> c : jdbc.queryForList("""
+        select format('%I.%I', table_schema, table_name) as t, format('%I', column_name) as c from information_schema.columns
+        where table_schema = current_schema() and column_name = 'user_id' or table_schema = 'neon_auth' and (column_name in ('userId', 'inviterId', 'value') or table_name = 'user' and column_name = 'id')""")) {
+      int n = jdbc.queryForObject("select count(*) from " + c.get("t") + " where " + c.get("c") + "::text = ?", Integer.class, user);
+      if (n > 0) out.put(c.get("t") + "." + c.get("c"), n);
+    }
+    return out;
+  }
 
   /** What Neon Auth answers after a correct password. */
   NeonAuth.Reply signedIn(String user) { return new NeonAuth.Reply(200, json.readTree("{\"user\":{\"id\":\"" + user + "\",\"email\":\"" + user + "@mani.test\"}}"), null); }

@@ -64,7 +64,7 @@ create table if not exists account_rev (
   rev     bigint not null
 );
 alter table tx add column if not exists rev bigint not null default 0;
--- Set when the person deleted their account. Nothing is erased, but nobody can log in to it. Set it back to null to restore the account.
+-- Set when the person deleted their account: nobody can log in to it. Set it back to null to restore the account. After 30 days, Eraser.java removes everything for good.
 alter table account_rev add column if not exists deleted_at timestamptz;
 
 -- One row per app (such as Claude) that a person allowed to use their account. Deleting the row cuts it off at once.

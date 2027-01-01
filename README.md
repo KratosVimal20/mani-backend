@@ -29,7 +29,7 @@ Accounts are held by [Neon Auth](https://neon.com/docs/auth/overview) (managed B
 
 `POST /api/auth/register` and `POST /api/auth/login` return `{ "token", "user": { "id", "email", "name" } }`. Send the token on every other call as `Authorization: Bearer <token>`. Tokens last `MANI_TOKEN_DAYS` days and stop working as soon as the account is deleted or banned.
 
-**Deleted accounts** are only marked: `account_rev.deleted_at` is set, nobody can log in and connected apps are cut off, but the data stays. To restore one: `update account_rev set deleted_at = null where user_id = '<id>'`. The email cannot be used for a new account meanwhile. If someone asks for their data to be erased, delete their rows and their row in `neon_auth."user"`.
+**Deleted accounts** are only marked: `account_rev.deleted_at` is set, nobody can log in and connected apps are cut off, but the data stays for 30 days. To restore one in that time: `update account_rev set deleted_at = null where user_id = '<id>'`. The email cannot be used for a new account meanwhile. After 30 days, `Eraser.java` removes the account and everything in it for good; it looks once an hour. If someone asks to be erased sooner, set `deleted_at` to 31 days ago and the next round does it. The privacy policy in the web app names the same 30 days.
 
 **Google:** the browser visits `GET /api/auth/google?state=<random>`; after Google, the API redirects to `<MANI_APP_URL>/#/google?token=...&state=...`. Put your own Google client in Neon Auth, and trust the API's address too: `neon neon-auth domain add https://your-api`. `MANI_REGISTRATION_OPEN=false` does not stop new Google accounts.
 
@@ -64,7 +64,7 @@ A phone or browser that turns on reminders gets one notification from 9:00 its o
 | `GET /api/push` | The key browsers need to subscribe |
 | `POST /api/push` | Turn on reminders for a device: the browser's subscription, plus `hello: true` for a first notification |
 | `POST /api/push/off` | Turn them off: `{ "endpoint" }` |
-| `POST /api/auth/delete` | Close the logged-in user's account. Needs `{ "email" }` to match. The data is kept |
+| `POST /api/auth/delete` | Close the logged-in user's account. Needs `{ "email" }` to match. The data is erased after 30 days |
 | `GET /api/state`, `PUT /api/state` | The whole app data of the logged-in user (what the Angular app syncs). `PUT` replaces everything and refuses an empty wallet list |
 | `DELETE /api/state?confirm=erase` | Erase the logged-in user's data |
 | `GET /api/transactions` | List, newest first. Filters: `from`, `to`, `walletId`, `type`, `limit` |

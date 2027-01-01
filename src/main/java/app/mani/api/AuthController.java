@@ -104,7 +104,7 @@ public class AuthController {
     return user(rows.get(0).get("id"), rows.get(0).get("email"), rows.get(0).get("name"));
   }
 
-  /** Closes the account. Its data stays in the database (see deleteAccount). The person types their email, so it cannot happen by a stray click. */
+  /** Closes the account. Its data is erased later (see Eraser). The person types their email, so it cannot happen by a stray click. */
   @PostMapping("/delete")
   Map<String, Object> delete(@AuthenticationPrincipal Jwt me, @RequestBody Map<String, String> body) {
     if (!clean(body.get("email")).equalsIgnoreCase(String.valueOf(me(me).get("email")))) throw bad("that is not the email of this account");
@@ -118,7 +118,7 @@ public class AuthController {
     String id = r.body().path("user").path("id").asString("");
     String email = r.body().path("user").path("email").asString("");
     if (id.isEmpty()) throw refused("login", r);
-    if (repo.deleted(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This account was deleted. To get it back, write to the address in the privacy policy.");
+    if (repo.deleted(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This account was deleted. You can get it back within " + Eraser.DAYS + " days of deleting it: write to the address in the privacy policy.");
     Instant now = Instant.now();
     JwtClaimsSet claims = JwtClaimsSet.builder().subject(id).issuedAt(now).expiresAt(now.plus(Duration.ofDays(tokenDays))).claim("email", email).build();
     String token = jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();

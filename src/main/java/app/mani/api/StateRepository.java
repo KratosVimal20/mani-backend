@@ -141,12 +141,30 @@ public class StateRepository {
     return n != null && n > 0;
   }
 
-  /** Soft delete: locks everyone out, including connected apps, but keeps the data so the account can be restored. */
+  /** Locks everyone out, including connected apps, but keeps the data so the account can be restored until Eraser removes it. */
   @Transactional
   public void deleteAccount(String uid) {
     jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
     jdbc.update("insert into account_rev (user_id, rev, deleted_at) values (?, 0, now()) on conflict (user_id) do update set deleted_at = now()", uid);
     for (String t : List.of("mcp_grant", "push_sub")) jdbc.update("delete from " + t + " where user_id = ?", uid);
+  }
+
+  private static final String LONG_DELETED = "deleted_at < now() - make_interval(days => ?)";
+
+  public List<String> deletedBefore(int days) {
+    return jdbc.queryForList("select user_id from account_rev where " + LONG_DELETED, String.class, days);
+  }
+
+  /** Removes the account and everything in it, all or nothing. There is no way back. False if it was restored in the meantime. */
+  @Transactional
+  public boolean eraseForGood(String uid, int days) {
+    jdbc.query("select pg_advisory_xact_lock(hashtext(?))", rs -> { }, uid);
+    if (jdbc.queryForList("select user_id from account_rev where user_id = ? and " + LONG_DELETED + " for update", String.class, uid, days).isEmpty()) return false;
+    erase(uid);
+    for (String t : List.of("mcp_grant", "push_sub", "account_rev")) jdbc.update("delete from " + t + " where user_id = ?", uid);
+    jdbc.update("delete from neon_auth.verification where value = ?", uid); // unused password reset links
+    jdbc.update("delete from neon_auth.\"user\" where id::text = ?", uid); // takes the password, sessions and Google link with it
+    return true;
   }
 
   /* ---------------- reads ---------------- */
