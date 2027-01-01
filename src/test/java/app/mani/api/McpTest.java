@@ -103,9 +103,12 @@ class McpTest {
     JsonNode all = tool(ann, "get_plan", "{}"), p = all.path("plans").path(0); // the gym bill and the money put aside are not spending
     assertEquals("[\"Car\"]", all.path("goals_without_a_plan").toString());
     assertEquals(List.of("iPhone", "running", "today"), List.of(p.path("goal").asString(), p.path("status").asString(), p.path("period").asString()));
-    assertEquals(List.of(50.0, 0.0, 30.0), List.of(p.path("earn").path("amount").asDouble(), p.path("spend").path("spent").asDouble(), p.path("spend").path("at_most").asDouble()));
+    assertEquals(List.of(20.0, 0.0, 30.0), List.of(p.path("earn").path("amount").asDouble(), p.path("spend").path("spent").asDouble(), p.path("spend").path("at_most").asDouble()));
 
-    tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":45,\"category\":\"Groceries\"}");
+    tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":5,\"category\":\"Groceries\"}"); // what to earn grows with what is spent
+    p = tool(ann, "get_plan", "{}").path("plans").path(0);
+    assertEquals(List.of(25.0, 25.0, 50.0), List.of(p.path("earn").path("amount").asDouble(), p.path("earn").path("to_go").asDouble(), p.path("earn").path("to_go_if_the_whole_limit_is_spent").asDouble()));
+    tool(ann, "add_transaction", "{\"type\":\"expense\",\"amount\":40,\"category\":\"Groceries\"}");
     tool(ann, "add_transaction", "{\"type\":\"income\",\"amount\":20,\"category\":\"Side job\",\"labels\":[\"Grab\"]}");
     p = tool(ann, "get_plan", "{}").path("plans").path(0);
     assertEquals(List.of(65.0, 20.0, 45.0), List.of(p.path("earn").path("amount").asDouble(), p.path("earn").path("done").asDouble(), p.path("earn").path("to_go").asDouble()));

@@ -41,6 +41,8 @@ Before going live, trust the web app's address: `neon neon-auth domain add https
 
 `/mcp` lets Claude look things up (including what a goal's plan asks for today), add transactions and correct them. It cannot delete. It is part of this API, so there is nothing extra to host.
 
+When it connects, Claude is told to work only with the person's data. If MANI cannot do something, it says so and gives the contact address (`MANI_CONTACT_EMAIL`), and it leaves MANI's code alone. That is guidance, not a lock: what keeps Claude out of the code is not giving it access to the repositories.
+
 In Claude, add a custom connector with the address `https://your-api/mcp`. Claude sends the person to the web app, where they log in and press Allow. Claude then holds a pass (1 hour, renewed while in use) that works only on `/mcp` and only for that person's data. The web app lists connected apps under Settings and can disconnect them.
 
 How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpController` (protocol), `McpTools` (what Claude can do), `Plan` (today's target; the same calculation as `core/plan.ts` in the web app, so change both together). Only Claude's return address (`MANI_MCP_REDIRECTS`) and programs on the person's own computer may connect.

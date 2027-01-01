@@ -55,7 +55,7 @@ public class McpController {
       case "initialize" -> {
         String asked = params.path("protocolVersion").asString("");
         yield result(id, Map.of("protocolVersion", VERSIONS.contains(asked) ? asked : VERSIONS.get(0), "capabilities", Map.of("tools", Map.of()),
-            "serverInfo", Map.of("name", "mani", "title", "MANI", "version", "1.0.0"), "instructions", McpTools.INSTRUCTIONS));
+            "serverInfo", Map.of("name", "mani", "title", "MANI", "version", "1.0.0"), "instructions", tools.instructions()));
       }
       case "ping" -> result(id, Map.of());
       case "tools/list" -> result(id, Map.of("tools", tools.list()));
