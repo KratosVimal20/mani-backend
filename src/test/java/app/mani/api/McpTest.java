@@ -280,4 +280,30 @@ class McpTest {
     if (type != null) b.header("Content-Type", type);
     return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
   }
+
+  @Test
+  void claudeAsksHowToCatchUpAndSavesTheAnswer() throws Exception {
+    JsonNode ann = connect(ANN);
+    java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kuala_Lumpur"));
+    String start = today.minusDays(2).toString(), tomorrow = today.plusDays(1).toString();
+    Map<String, Object> s = state(1000);
+    s.put("txs", List.of(Map.of("id", "t1", "type", "expense", "walletId", "w1", "catId", "c1", "amount", 30, "date", start), Map.of("id", "t2", "type", "expense", "walletId", "w1", "catId", "c1", "amount", 30, "date", today.minusDays(1).toString())));
+    s.put("goals", List.of(Map.of("id", "g1", "name", "Bike", "target", 900, "deadline", today.plusDays(28).toString(), "contribs", List.of(),
+        "plan", Map.of("start", start, "prior", List.of(), "pauses", List.of(), "rules", List.of(Map.of("from", start, "rhythm", "daily", "word", "grab", "limit", 30, "skip", List.of()))))));
+    repo.replace(ANN, s); // 30 a day for 30 days, and nothing was made on the first two
+
+    JsonNode up = tool(ann, "get_plan", "{}").path("plans").path(0).path("catch_up");
+    assertEquals(List.of("60.0", "false", "spread"), List.of(up.path("missed").asString(), up.path("answered").asString(), up.path("now").asString()));
+    assertTrue(up.path("next_step").asString().startsWith("Ask the person"));
+    assertEquals(List.of(2.14, 30.0), List.of(up.path("ways").path(0).path("more_today").asDouble(), up.path("ways").path(1).path("more_today").asDouble()));
+
+    for (String wrong : List.of("{\"how\":\"by_date\"}", "{\"how\":\"by_date\",\"date\":\"" + today + "\"}", "{\"how\":\"by_date\",\"date\":\"" + today.plusDays(28) + "\"}", "{\"how\":\"later\"}", "{\"how\":\"spread\",\"goal\":\"Car\"}"))
+      assertTrue(rawTool(ann, "choose_catch_up", wrong).path("isError").asBoolean(), wrong);
+    JsonNode p = tool(ann, "choose_catch_up", "{\"how\":\"by_date\",\"date\":\"" + tomorrow + "\"}").path("plans").path(0);
+    assertEquals(List.of("30.0", "true", "by " + tomorrow), List.of(p.path("extra_to_catch_up").asString(), p.path("catch_up").path("answered").asString(), p.path("catch_up").path("now").asString()));
+
+    assertEquals(1, ((List<?>) repo.replace(ANN, s).get("answers")).size()); // a page that was open all along saves its old copy
+    assertEquals("by " + tomorrow, tool(ann, "get_plan", "{}").path("plans").path(0).path("catch_up").path("now").asString());
+    assertTrue(rawTool(connect(BEN), "choose_catch_up", "{\"how\":\"spread\"}").path("isError").asBoolean());
+  }
 }

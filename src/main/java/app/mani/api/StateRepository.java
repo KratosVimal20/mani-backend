@@ -2,12 +2,15 @@ package app.mani.api;
 
 import java.math.BigDecimal;
 import java.sql.Date;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.DependsOn;
@@ -56,6 +59,7 @@ public class StateRepository {
   /**
    * Replaces all of this user's data with the given state, atomically. The web app sends the "rev" it last loaded; transactions
    * that Claude added or changed after that are kept and sent back, because an open tab would otherwise wipe them out.
+   * The same goes for how someone chose to catch up on a goal's plan ("answers").
    */
   @Transactional
   public Map<String, Object> replace(String uid, Map<String, Object> s) {
@@ -67,6 +71,13 @@ public class StateRepository {
     List<Map<String, Object>> kept = revs.entrySet().stream().filter(e -> e.getValue() > seen).map(e -> transaction(uid, e.getKey()))
         .filter(t -> walletIds.contains(t.get("walletId")) && (t.get("toWalletId") == null || walletIds.contains(t.get("toWalletId")))).toList();
     Set<Object> keptIds = kept.stream().map(t -> t.get("id")).collect(Collectors.toSet());
+    Map<Object, Map<String, Object>> before = docs(uid, "goal").stream().collect(Collectors.toMap(g -> str(g.get("id")), g -> g, (x, y) -> y));
+    List<Map<String, Object>> goals = new ArrayList<>(), answers = new ArrayList<>();
+    for (Map<String, Object> g : list(s.get("goals"))) {
+      Map<String, Object> merged = withAnswers(g, before.get(str(g.get("id"))));
+      goals.add(merged);
+      if (merged != g) answers.add(Map.of("id", str(g.get("id")), "catchUps", ((Map<?, ?>) merged.get("plan")).get("catchUps")));
+    }
     for (String t : List.of("tx", "wallet", "category", "doc", "setting")) jdbc.update("delete from " + t + " where user_id = ?", uid);
 
     int pos = 0;
@@ -81,10 +92,31 @@ public class StateRepository {
     for (Map<String, Object> t : kept) insertTx(uid, t, revs.get(str(t.get("id"))));
     putDocs(uid, "budget", list(s.get("budgets")));
     putDocs(uid, "recurring", list(s.get("recurring")));
-    putDocs(uid, "goal", list(s.get("goals")));
+    putDocs(uid, "goal", goals);
     Object settings = s.get("settings");
     jdbc.update("insert into setting (user_id, data) values (?, ?::jsonb)", uid, json.writeValueAsString(settings == null ? Map.of() : settings));
-    return Map.of("status", "saved", "rev", now, "kept", kept);
+    return Map.of("status", "saved", "rev", now, "kept", kept, "answers", answers);
+  }
+
+  /** The goal as sent, with the catch-up answers that only the saved one has. For the same day, the newest answer wins. The same object if nothing was missing. */
+  static Map<String, Object> withAnswers(Map<String, Object> sent, Map<String, Object> saved) {
+    if (saved == null || !(sent.get("plan") instanceof Map<?, ?> plan) || !(saved.get("plan") instanceof Map<?, ?> old) || !Objects.equals(plan.get("start"), old.get("start"))) return sent;
+    Map<String, Map<?, ?>> byDay = new TreeMap<>();
+    for (Object x : plan.get("catchUps") instanceof List<?> l ? l : List.of()) if (x instanceof Map<?, ?> m) byDay.put(str(m.get("on")), m);
+    boolean added = false;
+    for (Object x : old.get("catchUps") instanceof List<?> l ? l : List.of()) {
+      if (!(x instanceof Map<?, ?> m)) continue;
+      Map<?, ?> mine = byDay.get(str(m.get("on")));
+      if (mine != null && num(mine.get("at")).compareTo(num(m.get("at"))) >= 0) continue;
+      byDay.put(str(m.get("on")), m);
+      added = true;
+    }
+    if (!added) return sent;
+    Map<String, Object> out = new LinkedHashMap<>(sent), p = new LinkedHashMap<>();
+    plan.forEach((k, v) -> p.put(str(k), v));
+    p.put("catchUps", new ArrayList<>(byDay.values()));
+    out.put("plan", p);
+    return out;
   }
 
   private long rev(String uid) {
@@ -193,6 +225,15 @@ public class StateRepository {
     jdbc.update("delete from tx where user_id = ? and id = ?", uid, id);
     insertTx(uid, t, rev);
     return transaction(uid, id);
+  }
+
+  /** Saves how the person wants to catch up on what they missed of this goal's plan; by = null spreads it. Nothing else of the goal changes. */
+  @Transactional
+  public void saveCatchUp(String uid, String goalId, LocalDate today, LocalDate by) {
+    startWriting(uid);
+    Map<String, Object> goal = docs(uid, "goal").stream().filter(g -> goalId.equals(str(g.get("id"))) && g.get("plan") instanceof Map).findFirst()
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This goal has no plan any more."));
+    jdbc.update("update doc set data = ?::jsonb where user_id = ? and kind = 'goal' and id = ?", json.writeValueAsString(Plan.answered(goal, today, by)), uid, goalId);
   }
 
   public boolean deleteTx(String uid, String id) {

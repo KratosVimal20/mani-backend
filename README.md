@@ -39,7 +39,7 @@ Before going live, trust the web app's address: `neon neon-auth domain add https
 
 ## MCP server (use MANI from Claude)
 
-`/mcp` lets Claude look things up (including what a goal's plan asks for today), add transactions and correct them. It cannot delete. It is part of this API, so there is nothing extra to host.
+`/mcp` lets Claude look things up (including what a goal's plan asks for today), add transactions and correct them, and save how the person wants to catch up on a plan. It cannot delete. It is part of this API, so there is nothing extra to host.
 
 When it connects, Claude is told to work only with the person's data. If MANI cannot do something, it says so and gives the contact address (`MANI_CONTACT_EMAIL`), and it leaves MANI's code alone. That is guidance, not a lock: what keeps Claude out of the code is not giving it access to the repositories.
 
@@ -47,7 +47,7 @@ In Claude, add a custom connector with the address `https://your-api/mcp`. Claud
 
 How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpController` (protocol), `McpTools` (what Claude can do), `Plan` (today's target; the same calculation as `core/plan.ts` in the web app, so change both together). Only Claude's return address (`MANI_MCP_REDIRECTS`) and programs on the person's own computer may connect.
 
-The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions Claude changed after that are kept and returned as `kept`.
+The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions Claude changed after that are kept and returned as `kept`. How someone chose to catch up on a plan is combined too, newest answer first, and returned as `answers`.
 
 ## Bill reminders
 

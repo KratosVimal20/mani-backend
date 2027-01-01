@@ -115,4 +115,35 @@ class PlanTest {
     assertNull(Plan.of(Map.of("target", 100, "deadline", at(9)), List.of(), START));
     assertNull(Plan.of(goal(plan(List.of(rule())), "deadline", ""), List.of(), START));
   }
+
+  /** 30 on weekdays, 100 on weekend days and on 1 January; 8.79 was missed on 31 December. */
+  static Map<String, Object> own(List<?> catchUps, Object... kv) {
+    return goal(plan(List.of(rule(with(Map.of("earn", List.of(30, 30, 30, 30, 30, 100, 100)), kv).entrySet().stream().flatMap(e -> java.util.stream.Stream.of(e.getKey(), e.getValue())).toArray())), "holidays", List.of("2027-01-01"), "catchUps", catchUps),
+        "target", 500, "deadline", "2027-02-02");
+  }
+  static final List<Plan.Tx> SHORT = List.of(tx(0, "expense", 0.001), tx(1, "expense", 8.79));
+
+  @Test
+  void whatWasMissedIsCaughtUpTheWayThePersonChose() {
+    Plan.State s = on(2, own(List.of()), SHORT);
+    assertTrue(s.ask()); near(8.79, s.missed()); near(8.79 * 100 / 1730, s.more()); assertNull(s.by()); assertEquals("2027-02-01", s.last().toString());
+    s = on(2, Plan.answered(own(List.of()), START.plusDays(2), START.plusDays(3)), SHORT);
+    assertFalse(s.ask()); near(104.395, s.target()); near(4.395, s.more()); assertEquals(at(3), s.by().toString());
+    s = on(2, Plan.answered(own(List.of(Map.of("on", at(2), "by", at(3)))), START.plusDays(2), null), SHORT); // the answer changed on the same day
+    assertFalse(s.ask()); near(8.79 * 100 / 1730, s.more()); assertNull(s.by());
+    s = on(2, own(List.of(), "miss", "next"), SHORT);
+    assertFalse(s.ask()); near(108.79, s.target());
+  }
+
+  @Test
+  void anOpenPageDoesNotWipeOutAnAnswer() {
+    Map<String, Object> page = goal(plan(List.of(rule()))), saved = Plan.answered(page, START.plusDays(1), START.plusDays(2));
+    assertSame(page, StateRepository.withAnswers(page, page)); assertSame(page, StateRepository.withAnswers(page, null));
+    assertTrue(StateRepository.withAnswers(page, saved).toString().contains("by=" + at(2)));
+    Map<String, Object> newer = with(page, "plan", with(plan(List.of(rule())), "catchUps", List.of(Map.of("on", at(1), "by", "", "at", Long.MAX_VALUE))));
+    assertSame(newer, StateRepository.withAnswers(newer, saved)); // the page has the newest answer for that day
+    assertSame(page, StateRepository.withAnswers(page, goal(with(plan(List.of(rule())), "start", at(1), "catchUps", List.of(Map.of("on", at(1), "by", "")))))); // another plan
+    Map<String, Object> none = Map.of("id", "g", "target", 5);
+    assertSame(none, StateRepository.withAnswers(none, saved)); // the plan was deleted
+  }
 }
