@@ -50,7 +50,7 @@ public class McpAuth {
     this.resource = issuer + "/mcp";
   }
 
-  /** Spring serves /.well-known/oauth-protected-resource itself; this fills in where to log in, which Claude needs. */
+  /** Spring serves /.well-known/oauth-protected-resource itself; this fills in where to log in, which AI apps need. */
   public void describe(OAuth2ProtectedResourceMetadata.Builder b) {
     b.resource(resource).authorizationServer(issuer).resourceName("MANI").tlsClientCertificateBoundAccessTokens(false);
   }

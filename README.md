@@ -37,17 +37,17 @@ Accounts are held by [Neon Auth](https://neon.com/docs/auth/overview) (managed B
 
 Before going live, trust the web app's address: `neon neon-auth domain add https://your-app`. Neon's shared email sender is meant for getting started; for production set up custom SMTP in the Neon console.
 
-## MCP server (use MANI from Claude)
+## MCP server (use MANI from an AI app)
 
-`/mcp` lets Claude look things up (including what a goal's plan asks for today), add transactions and correct them, and save how the person wants to catch up on a plan. It cannot delete. It is part of this API, so there is nothing extra to host.
+`/mcp` lets an AI app such as Claude, ChatGPT or Gemini look things up (including what a goal's plan asks for today), add transactions and correct them, and save how the person wants to catch up on a plan. It cannot delete. It is part of this API, so there is nothing extra to host.
 
-When it connects, Claude is told to work only with the person's data. If MANI cannot do something, it says so and gives the contact address (`MANI_CONTACT_EMAIL`), and it leaves MANI's code alone. That is guidance, not a lock: what keeps Claude out of the code is not giving it access to the repositories.
+When it connects, the AI is told to work only with the person's data. If MANI cannot do something, it says so and gives the contact address (`MANI_CONTACT_EMAIL`), and it leaves MANI's code alone. That is guidance, not a lock: what keeps an AI out of the code is not giving it access to the repositories.
 
-In Claude, add a custom connector with the address `https://your-api/mcp`. Claude sends the person to the web app, where they log in and press Allow. Claude then holds a pass (1 hour, renewed while in use) that works only on `/mcp` and only for that person's data. The web app lists connected apps under Settings and can disconnect them.
+In the AI app, add a custom connector (or "MCP server") with the address `https://your-api/mcp`. The app registers itself and sends the person to the web app, where they log in and press Allow. It then holds a pass (1 hour, renewed while in use) that works only on `/mcp` and only for that person's data. The web app lists connected apps under Settings and can disconnect them.
 
-How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpController` (protocol), `McpTools` (what Claude can do), `Plan` (today's target; the same calculation as `core/plan.ts` in the web app, so change both together). Only Claude's return address (`MANI_MCP_REDIRECTS`) and programs on the person's own computer may connect.
+How the parts fit: `OAuthController` (sign-in steps), `McpAuth` (passes), `McpController` (protocol), `McpTools` (what an AI app can do), `Plan` (today's target; the same calculation as `core/plan.ts` in the web app, so change both together). `AiApps` decides who may ask: any app with an `https://` return address, and programs on the person's own computer. An app can call itself anything, so only Claude, ChatGPT, Gemini and Cursor are shown by name, recognised by their return address. Any other app is shown by its web address, with a warning.
 
-The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions Claude changed after that are kept and returned as `kept`. How someone chose to catch up on a plan is combined too, newest answer first, and returned as `answers`.
+The web app saves its whole state at once, so `GET /api/state` returns a `rev` that `PUT` sends back. Transactions an AI app changed after that are kept and returned as `kept`. How someone chose to catch up on a plan is combined too, newest answer first, and returned as `answers`.
 
 ## Bill reminders
 
@@ -84,7 +84,6 @@ A transaction looks like `{ "type": "expense", "walletId": "…", "catId": "…"
 | `MANI_APP_URL` | Address of the web app, used as the trusted origin and for reset links (default `http://localhost:4200`) |
 | `MANI_REGISTRATION_OPEN` | `false` closes sign-ups once everyone has an account (default `true`) |
 | `MANI_CORS_ORIGINS` | Comma separated browser origins allowed to call the API (default: `http://localhost:4200,http://localhost:4201`) |
-| `MANI_MCP_REDIRECTS` | Return addresses of apps that may connect to the MCP server (default: Claude's) |
 | `PORT` | HTTP port (default 8080) |
 
 ## Layout

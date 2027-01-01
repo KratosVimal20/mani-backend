@@ -15,7 +15,7 @@ import java.util.stream.Stream;
 
 /**
  * A saving goal's plan: what to do today, and whether the person is ahead. The same calculation as the web app's core/plan.ts,
- * so the app and Claude always say the same. Change both together.
+ * so the app and someone's AI always say the same. Change both together.
  *
  * The goal's missing money is spread over the days left, as a line that rises a bit every day.
  * Ahead of the line: the line stays, so the lead is used up first and the next days get lighter, down to zero.

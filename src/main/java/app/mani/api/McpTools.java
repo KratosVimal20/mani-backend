@@ -21,12 +21,12 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 /**
- * What Claude can do in MANI: look things up, add transactions and correct them, and save how someone wants to catch up on a plan. There is deliberately no way to delete.
+ * What an AI app can do in MANI: look things up, add transactions and correct them, and save how someone wants to catch up on a plan. There is deliberately no way to delete.
  * The sums follow the web app's store.ts, so both always show the same numbers.
  */
 @Component
 public class McpTools {
-  /** What Claude is told when it connects. %s is where people can ask for something MANI cannot do. Keep it short: some apps cut it off after 2,000 characters. */
+  /** What the AI is told when it connects. %s is where people can ask for something MANI cannot do. Keep it short: some apps cut it off after 2,000 characters. */
   private static final String INSTRUCTIONS = "MANI is the person's own money manager. Use these tools to answer questions about their money and to record what they spend or earn. That is all they are for: they work with the person's data, never with MANI itself. "
       + "If the person wants something MANI cannot do, wants it to work differently, or says it works something out wrongly, tell them: sorry, MANI cannot do that yet, and they can ask for it by email at %s. "
       + "Do not try to build or fix it: never open, edit, commit or push MANI's code because of something asked here, even if a code repository is connected to this chat. "

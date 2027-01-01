@@ -178,13 +178,40 @@ class McpTest {
   }
 
   @Test
-  void onlyKnownAppsMayConnect() throws Exception {
-    for (String bad : List.of("https://evil.test/cb", "https://claude.ai.evil.test/api/mcp/auth_callback", "https://claude.ai/other", "http://localhost@evil.test/cb", "http://192.168.0.5/cb", "javascript:alert(1)"))
+  void onlyAppsWithASecureAddressMayAsk() throws Exception {
+    for (String bad : List.of("http://evil.test/cb", "https://claude.ai@evil.test/api/mcp/auth_callback", "http://localhost@evil.test/cb", "http://192.168.0.5/cb", "javascript:alert(1)"))
       assertEquals(400, send("POST", "/oauth/register", null, "application/json", "{\"redirect_uris\":[\"" + bad + "\"]}").statusCode(), bad);
     HttpResponse<String> r = authorize(client(), "https://evil.test/cb");
     assertEquals(400, r.statusCode());
     assertTrue(r.headers().firstValue("Location").isEmpty());
     assertEquals(400, authorize("made-up", BACK).statusCode());
+  }
+
+  @Test
+  void anyAiAppCanConnectAndIsShownForWhatItIs() throws Exception {
+    String gemini = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-123-api_test";
+    for (String[] app : new String[][] {{"https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT", "true"}, {"https://chatgpt.com/connector/oauth/abc123", "ChatGPT", "true"}, {gemini, "Gemini", "true"}, {"https://ai.example.test/cb?a=%2Fb", "ai.example.test", "false"}}) {
+      String client = client(app[0]), to = authorize(client, app[0]).headers().firstValue("Location").orElseThrow(), ask = "\"request\":\"" + to.substring(to.indexOf('=') + 1) + "\"";
+      JsonNode who = json.readTree(send("POST", "/api/oauth/request", login(ANN), "application/json", "{" + ask + "}").body());
+      assertEquals(app[1], who.path("name").asString());
+      assertEquals(app[2], who.path("known").asString());
+      String back = json.readTree(send("POST", "/api/oauth/decide", login(ANN), "application/json", "{\"answer\":\"yes\"," + ask + "}").body()).path("redirect").asString();
+      assertTrue(back.startsWith(app[0] + (app[0].contains("?") ? "&" : "?") + "code=") && back.contains("&iss=https%3A%2F%2Fapi.test&state="), back);
+      HttpResponse<String> r = send("POST", "/oauth/token", null, "application/x-www-form-urlencoded", form(Map.of("grant_type", "authorization_code", "code", back.replaceAll(".*[?&]code=([^&]+).*", "$1"), "client_id", client, "redirect_uri", app[0], "code_verifier", VERIFIER, "resource", "https://api.test/mcp")));
+      assertEquals(200, r.statusCode(), r.body());
+      assertEquals(100, tool(json.readTree(r.body()), "get_overview", "{}").path("total_balance").asDouble());
+    }
+    assertEquals(List.of("ChatGPT", "ChatGPT", "Gemini", "ai.example.test"), jdbc.queryForList("select client_name from mcp_grant where user_id = ? order by client_name collate \"C\"", String.class, ANN));
+  }
+
+  @Test
+  void anUnknownAppCannotUseMANIToSendPeopleToItsWebsite() throws Exception {
+    String evil = "https://evil.test/cb", bad = "&response_type=token&state=s";
+    HttpResponse<String> r = send("GET", "/oauth/authorize?" + form(Map.of("client_id", client(evil), "redirect_uri", evil)) + bad, null, null, null);
+    assertEquals(400, r.statusCode());
+    assertTrue(r.headers().firstValue("Location").isEmpty());
+    r = send("GET", "/oauth/authorize?" + form(Map.of("client_id", client(), "redirect_uri", BACK)) + bad, null, null, null);
+    assertEquals(BACK + "?error=unsupported_response_type&iss=https%3A%2F%2Fapi.test&state=s", r.headers().firstValue("Location").orElseThrow());
   }
 
   @Test
@@ -234,8 +261,9 @@ class McpTest {
     assertEquals(200, r.statusCode(), r.body());
     return json.readTree(r.body());
   }
-  String client() throws Exception {
-    HttpResponse<String> r = send("POST", "/oauth/register", null, "application/json", "{\"client_name\":\"Claude\",\"redirect_uris\":[\"" + BACK + "\"]}");
+  String client() throws Exception { return client(BACK); }
+  String client(String back) throws Exception {
+    HttpResponse<String> r = send("POST", "/oauth/register", null, "application/json", "{\"client_name\":\"Claude\",\"redirect_uris\":[\"" + back + "\"]}");
     assertEquals(201, r.statusCode(), r.body());
     return json.readTree(r.body()).path("client_id").asString();
   }

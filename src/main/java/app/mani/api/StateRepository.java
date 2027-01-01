@@ -58,7 +58,7 @@ public class StateRepository {
 
   /**
    * Replaces all of this user's data with the given state, atomically. The web app sends the "rev" it last loaded; transactions
-   * that Claude added or changed after that are kept and sent back, because an open tab would otherwise wipe them out.
+   * that an AI app added or changed after that are kept and sent back, because an open tab would otherwise wipe them out.
    * The same goes for how someone chose to catch up on a goal's plan ("answers").
    */
   @Transactional
